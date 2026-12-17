@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f2f5f7" />
+    <meta name="description" content="Интерактивный геометрический эмулятор линии профилирования листового металла." />
+    <title>Rollform Studio — геометрическая симуляция</title>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Rollform Studio">
+          <span class="brand-mark" aria-hidden="true">
+            <i></i><i></i><i></i>
+          </span>
+          <span class="brand-copy">
+            <strong>ROLLFORM</strong>
+            <small>STUDIO <b>·</b> BETA</small>
+          </span>
+        </a>
+        <div class="top-context">
+          <span class="context-dot"></span>
+          <span>ГЕОМЕТРИЧЕСКАЯ СИМУЛЯЦИЯ</span>
+          <span class="context-divider">/</span>
+          <span class="context-project">ПРОЕКТ 01</span>
+        </div>
+        <div class="top-actions">
+          <button class="icon-button" id="resetButton" title="Сбросить параметры" aria-label="Сбросить параметры">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.2 7.4A6.3 6.3 0 1 1 4 11M4.2 7.4V3.8m0 3.6h3.6"/><path d="M10 6.4v3.9l2.5 1.5"/></svg>
+          </button>
+          <button class="export-button" id="exportButton">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.7v9.2m0 0 3.1-3.1M10 11.9 6.9 8.8M4.3 13.2v3.1h11.4v-3.1"/></svg>
+            <span>Экспорт проекта</span>
+          </button>
+          <div class="avatar" title="Локальный проект">РФ</div>
+        </div>
+      </header>
+
+      <div class="workspace">
+        <aside class="sidebar controls-sidebar" aria-label="Параметры профилирования">
+          <div class="sidebar-scroll">
+            <div class="project-heading">
+              <div>
+                <span class="eyebrow">РАБОЧАЯ ОБЛАСТЬ</span>
+                <h1>Новый профиль</h1>
+              </div>
+              <button class="more-button" aria-label="Меню проекта">···</button>
+            </div>
+
+            <div class="mode-switch" role="tablist" aria-label="Направление проектирования">
+              <button class="mode-tab" id="modeRolls" role="tab" aria-selected="false" data-mode="rolls">
+                <span class="mode-icon">01</span>
+                <span>Вальцы <b>→</b> профиль</span>
+              </button>
+              <button class="mode-tab is-active" id="modeProfile" role="tab" aria-selected="true" data-mode="profile">
+                <span class="mode-icon">02</span>
+                <span>Профиль <b>→</b> вальцы</span>
+              </button>
+            </div>
+            <p class="mode-description" id="modeDescription">Выберите целевой профиль: для каждой клети строится своя пара верхнего и нижнего вальцов.</p>
+
+            <section class="control-section">
+              <div class="section-title">
+                <span class="section-index">A</span>
+                <h2>Заготовка</h2>
+                <span class="section-rule"></span>
+              </div>
+              <label class="field-label" for="materialSelect">Материал</label>
+              <div class="select-wrap">
+                <select id="materialSelect">
+                  <option value="galvanized">Оцинкованная сталь</option>
+                  <option value="steel">Низкоуглеродистая сталь</option>
+                  <option value="stainless">Нержавеющая сталь</option>
+                  <option value="aluminum">Алюминий</option>
+                  <option value="custom">Задать позже</option>
+                </select>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+              </div>
+              <div class="field-grid two-columns">
+                <label class="number-field">
+                  <span>Ширина полосы</span>
+                  <span class="number-input-wrap"><input id="stripWidth" type="number" min="40" max="400" step="1" value="140" /><em>мм</em></span>
+                </label>
+                <div class="number-field">
+                  <span>Толщина листа</span>
+                  <div class="thickness-value"><strong id="thicknessValue">0,45</strong><em>мм</em></div>
+                </div>
+              </div>
+              <div class="range-row compact-range">
+                <input id="thicknessRange" type="range" min="0.4" max="0.5" step="0.05" value="0.45" aria-label="Толщина листа" />
+                <div class="range-captions"><span>0,40</span><span>0,45</span><span>0,50 мм</span></div>
+              </div>
+              <div class="stock-note"><span class="tiny-check">✓</span><span>Диапазон листа <b>0,4–0,5 мм</b> учтён в макете</span></div>
+            </section>
+
+            <section class="control-section">
+              <div class="section-title">
+                <span class="section-index">B</span>
+                <h2>Линия</h2>
+                <span class="section-rule"></span>
+              </div>
+              <div class="stations-heading">
+                <label class="field-label" for="stationRange">Количество клетей</label>
+                <span class="station-count"><b id="stationCountValue">07</b><small> / 15</small></span>
+              </div>
+              <div class="range-row">
+                <input id="stationRange" type="range" min="1" max="15" step="1" value="7" aria-label="Количество клетей" />
+                <div class="range-captions"><span>1 клеть</span><span>15 клетей</span></div>
+              </div>
+              <label class="line-info" for="stationPitch">
+                <span><span class="info-icon">↔</span><span>Шаг между клетями</span></span>
+                <span class="pitch-input-wrap"><input id="stationPitch" type="number" min="100" max="1200" step="10" value="500" /><small>мм</small></span>
+              </label>
+            </section>
+
+            <section class="control-section geometry-section">
+              <div class="section-title">
+                <span class="section-index">C</span>
+                <h2 id="geometryTitle">Геометрия профиля</h2>
+                <span class="section-rule"></span>
+              </div>
+              <div class="select-wrap profile-select-wrap">
+                <select id="profileType" aria-label="Тип поперечного профиля">
+                  <option value="p">П-профиль · штакетник</option>
+                  <option value="m">М-профиль · штакетник</option>
+                  <option value="r">R-профиль · штакетник</option>
+                  <option value="c">C-профиль · лоток</option>
+                  <option value="z">Z-профиль · асимметричный</option>
+                </select>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+              </div>
+              <div class="field-grid two-columns profile-width-row">
+                <label class="number-field">
+                  <span>Ширина профиля</span>
+                  <span class="number-input-wrap"><input id="profileWidth" type="number" min="40" max="200" step="1" value="110" /><em>мм</em></span>
+                </label>
+                <label class="number-field">
+                  <span>Радиус гиба</span>
+                  <span class="number-input-wrap"><input id="bendRadius" type="number" min="0.5" max="6" step="0.1" value="1.5" /><em>мм</em></span>
+                </label>
+              </div>
+              <div class="slider-control">
+                <div class="slider-label"><label id="webWidthLabel" for="webWidth">Полка профиля</label><span><b id="webWidthValue">54</b> <small>мм</small></span></div>
+                <input id="webWidth" type="range" min="6" max="160" value="54" step="1" />
+              </div>
+              <div class="slider-control">
+                <div class="slider-label"><label id="wallHeightLabel" for="wallHeight">Высота стенки</label><span><b id="wallHeightValue">15</b> <small>мм</small></span></div>
+                <input id="wallHeight" type="range" min="6" max="45" value="15" step="1" />
+              </div>
+              <div class="slider-control">
+                <div class="slider-label"><label id="lipWidthLabel" for="lipWidth">Длина завальцовки</label><span><b id="lipWidthValue">5</b> <small>мм</small></span></div>
+                <input id="lipWidth" type="range" min="3" max="12" value="5" step="1" />
+              </div>
+              <div class="slider-control">
+                <div class="slider-label"><label id="bendAngleLabel" for="bendAngle">Угол загиба</label><span><b id="bendAngleValue">55</b><small>°</small></span></div>
+                <input id="bendAngle" type="range" min="15" max="90" value="55" step="1" />
+              </div>
+              <div class="field-grid two-columns lower-fields">
+                <label class="number-field">
+                  <span>Диаметр рабочего вальца</span>
+                  <span class="number-input-wrap"><input id="rollDiameter" type="number" min="30" max="180" step="1" value="55" /><em>мм</em></span>
+                </label>
+                <div class="profile-hem-note"><span>↗</span><span>Обе кромки<br /><b>завальцованы</b></span></div>
+              </div>
+              <div class="slider-control gap-control">
+                <div class="slider-label"><label for="rollGap">Межвалковый зазор</label><span><b id="rollGapValue">0,65</b> <small>мм</small></span></div>
+                <input id="rollGap" type="range" min="0.4" max="1.2" value="0.65" step="0.05" />
+              </div>
+              <div class="developed-width"><span>Развёртка профиля ≈</span><b><span id="developedWidthValue">120</span> мм</b></div>
+            </section>
+
+            <section class="control-section cad-section">
+              <div class="section-title">
+                <span class="section-index">D</span>
+                <h2>Геометрия вальца</h2>
+                <span class="section-rule"></span>
+              </div>
+              <div class="source-switch" role="tablist" aria-label="Источник геометрии">
+                <button class="source-tab is-active" data-source="parametric" role="tab" aria-selected="true">Параметрическая</button>
+                <button class="source-tab" data-source="cad" role="tab" aria-selected="false">CAD-файл</button>
+              </div>
+              <div class="source-panel" id="parametricPanel">
+                <div class="contour-editor-head"><span>БАЗОВЫЙ ОСЕВОЙ КОНТУР</span><button id="resetContourButton" type="button">СБРОСИТЬ</button></div>
+                <svg id="rollContourEditor" viewBox="0 0 240 84" role="img" aria-label="Редактор базового осевого контура вальца" tabindex="0"></svg>
+                <div class="contour-axis-labels"><span>ТОРЕЦ</span><span>ОСЬ ВАЛЬЦА →</span><span>ТОРЕЦ</span></div>
+                <p class="source-caption">Узлы задают базовую форму. Для каждой клети генерируется своя верхняя и нижняя пара; контуры выбранной клети показаны справа.</p>
+              </div>
+              <div class="source-panel is-hidden" id="cadPanel">
+                <button class="upload-zone" id="uploadButton" type="button">
+                  <span class="upload-icon"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V4m0 0L6.8 7.2M10 4l3.2 3.2M4.2 12.6v3h11.6v-3"/></svg></span>
+                  <span><b>Загрузить модель</b><small>STEP, STP, IGES, IGS · до 150 МБ</small></span>
+                </button>
+                <input id="cadInput" type="file" accept=".step,.stp,.iges,.igs" hidden />
+                <div class="cad-file-status" id="cadFileStatus">Модель можно будет осмотреть в 3D-сцене. Импорт не запускает расчёт деформации.</div>
+              </div>
+            </section>
+            <div class="sidebar-footer"><span class="footer-pulse"></span>РАБОТА В БРАУЗЕРЕ <span>·</span> V0.1</div>
+          </div>
+        </aside>
+
+        <main class="main-column">
+          <section class="viewport-card">
+            <div class="viewport-toolbar">
+              <div class="view-heading">
+                <div class="view-title-line"><span class="view-live-dot"></span><h2>Линия профилирования</h2><span class="view-badge">3D PREVIEW</span></div>
+                <p id="viewSubtitle">Целевой профиль · автоматически разработанные контуры пар вальцов</p>
+              </div>
+              <div class="view-actions">
+                <button class="tool-button active" id="orbitButton" title="Вращение камеры"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.2 10a6.8 6.8 0 1 0 2-4.8L3.3 7.1"/><path d="M3.3 3.8v3.4h3.4"/><circle cx="10" cy="10" r="1.2"/></svg></button>
+                <button class="tool-button" id="fitButton" title="Вписать модель"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.2 3.2H3.4v3.8m9.4-3.8h3.8v3.8M3.4 13v3.8h3.8m9.4-3.8v3.8h-3.8"/><path d="m6.8 7.1 3.2-2 3.2 2v5.8l-3.2 2-3.2-2z"/></svg></button>
+                <button class="tool-button" id="toggleLabelsButton" title="Показать или скрыть номера клетей"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4.2h13M3.5 8h13M3.5 11.8h7"/><circle cx="14.7" cy="13.7" r="2.1"/><path d="m16.2 15.2 1.4 1.4"/></svg></button>
+              </div>
+            </div>
+            <div class="scene-wrap" id="sceneWrap">
+              <div class="scene-loading" id="sceneLoading"><span class="loading-spinner"></span><span>Собираем линию…</span></div>
+              <div class="scene-tag scene-tag-left"><span class="tag-symbol">RF</span><span><b id="sceneStageLabel">КЛЕТЬ 04 / 07</b><small>ПОПЕРЕЧНОЕ СЕЧЕНИЕ МЕНЯЕТСЯ ПО ПРОХОДАМ</small></span></div>
+              <div class="scene-tag scene-tag-right"><span class="scene-axis"><i>X</i><i>Y</i><i>Z</i></span><span class="scene-view-name">АКСОНОМЕТРИЯ</span></div>
+              <div class="scene-cad-tag is-hidden" id="cadSceneTag"><span class="cad-tag-dot"></span><span id="cadSceneLabel">CAD МОДЕЛЬ</span><button id="removeCadButton" title="Убрать CAD-модель" aria-label="Убрать CAD-модель">×</button></div>
+              <div class="scene-hint"><span>DRAG</span> вращение <span class="hint-separator">·</span> <span>SCROLL</span> масштаб</div>
+              <div class="scene-error is-hidden" id="sceneError">Не удалось создать 3D-сцену. Проверьте поддержку WebGL в браузере.</div>
+            </div>
+            <div class="timeline-bar">
+              <button class="play-button" id="playButton" aria-label="Запустить эмуляцию"><span class="play-glyph">▶</span><span id="playLabel">Пуск</span></button>
+              <div class="timeline-track-wrap">
+                <div class="timeline-heading"><span id="timelineStageText">ВХОДНАЯ ПОЛОСА</span><span id="timelineProgressText">0 / 7 клетей</span></div>
+                <input id="stageRange" type="range" min="0" max="7" step="1" value="4" aria-label="Выбрать этап профилирования" />
+                <div class="timeline-ticks" id="timelineTicks"></div>
+              </div>
+              <button class="speed-button" id="speedButton" title="Скорость воспроизведения"><span>×</span><b id="speedValue">1.0</b></button>
+            </div>
+          </section>
+
+          <section class="summary-strip">
+            <div class="summary-item"><span class="summary-icon material-icon">▤</span><div><small>МАТЕРИАЛ</small><b id="summaryMaterial">Оцинкованная сталь</b></div></div>
+            <div class="summary-item"><span class="summary-icon">↔</span><div><small>ЗАГОТОВКА</small><b><span id="summaryWidth">140</span> × <span id="summaryThickness">0,45</span> мм</b></div></div>
+            <div class="summary-item"><span class="summary-icon station-icon">▥</span><div><small>КЛЕТИ</small><b><span id="summaryStations">7</span> рабочих пар</b></div></div>
+            <div class="summary-item summary-status"><span class="status-check">✓</span><div><small>СТАТУС</small><b>Геометрия обновлена</b></div></div>
+          </section>
+          <div class="simulation-disclaimer"><span class="disclaimer-icon">i</span><span><b>Предварительная геометрическая модель.</b> Не является инженерным расчётом деформации, усилий или пружинения.</span><button id="disclaimerMore">Подробнее</button></div>
+        </main>
+
+        <aside class="sidebar inspector-sidebar" aria-label="Результат моделирования">
+          <div class="sidebar-scroll inspector-scroll">
+            <div class="inspector-heading">
+              <div><span class="eyebrow">РЕЗУЛЬТАТ ПРОХОДА</span><h2 id="inspectorStageTitle">Клеть 04</h2></div>
+              <span class="stage-chip" id="stageChip">04 / 07</span>
+            </div>
+            <div class="profile-card">
+              <div class="card-topline"><div><span class="card-kicker">СЕЧЕНИЕ ПОЛОСЫ</span><span class="unit-note">вид сверху · мм</span></div><button class="mini-action" id="downloadSvgButton" title="Скачать SVG сечения"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9m0 0 3-3m-3 3L7 9m-2.5 4.3v3h11v-3"/></svg></button></div>
+              <div class="section-graph-wrap">
+                <svg id="sectionPreview" viewBox="0 0 280 168" role="img" aria-label="Поперечное сечение профиля"></svg>
+                <div class="graph-axis-label graph-axis-x">X</div><div class="graph-axis-label graph-axis-y">Y</div>
+              </div>
+              <div class="section-legend"><span class="legend-dot"></span><span>Срединная линия листа</span><span class="legend-thickness">t = <b id="sectionThickness">0,45</b> мм</span></div>
+            </div>
+            <div class="roll-pair-card">
+              <div class="roll-pair-heading"><div><span class="card-kicker">ФОРМА ВАЛЬЦОВ ПОСЛЕ ПРОХОДА</span><span class="unit-note">осевой контур · верхний и нижний</span></div><span class="roll-pair-stage" id="rollPairStage">КЛЕТЬ 04 / 07</span></div>
+              <svg id="rollPairPreview" viewBox="0 0 280 130" role="img" aria-label="Осевые профили верхнего и нижнего вальцов выбранной клети"></svg>
+              <div class="roll-pair-footer"><span class="roll-legend-upper"><i></i>верхний валец</span><span class="roll-legend-lower"><i></i>нижний валец</span></div>
+              <div class="roll-pair-deviation" id="rollPairDeviation">Отклонение радиуса от номинала</div>
+              <div class="roll-pair-note">Рабочий профиль без шеек и посадок; эскизная оценка, не готовый чертёж оснастки.</div>
+              <button class="roll-dxf-button" id="downloadRollDxfButton" type="button" title="Скачать DXF-профили всех верхних и нижних вальцов по клетям">Скачать профили всех вальцов · DXF</button>
+            </div>
+            <div class="metrics-grid">
+              <div class="metric-card"><span>УГОЛ ЗАГИБА</span><strong><b id="metricAngle">41</b><small>°</small></strong><em id="metricAngleDelta">+10° к прошлой клети</em></div>
+              <div class="metric-card"><span>РАДИУС ГИБА</span><strong><b id="metricRadius">1,5</b><small>мм</small></strong><em>внутренний · задано</em></div>
+              <div class="metric-card"><span>РАЗВЁРТКА</span><strong><b id="metricDeveloped">120</b><small>мм</small></strong><em>оценка по сегментам</em></div>
+              <div class="metric-card"><span>ВЫСОТА ПРОФИЛЯ</span><strong><b id="metricHeight">11</b><small>мм</small></strong><em>геометрическая оценка</em></div>
+            </div>
+            <div class="station-list-card">
+              <div class="station-list-heading"><div><span class="card-kicker">КАРТА ФОРМОВАНИЯ</span><span class="station-list-count" id="stationListCount">7 клетей</span></div><button class="list-toggle" id="stationListToggle" aria-label="Свернуть карту клетей">−</button></div>
+              <div class="station-list" id="stationList"></div>
+            </div>
+            <div class="cad-details-card is-hidden" id="cadDetailsCard">
+              <div class="cad-details-top"><span class="card-kicker">ИМПОРТИРОВАННЫЙ CAD</span><button id="cadDetailsRemove" title="Убрать CAD-модель">×</button></div>
+              <b id="cadDetailsName">—</b>
+              <div class="cad-dimensions"><span>X <b id="cadDimX">—</b></span><span>Y <b id="cadDimY">—</b></span><span>Z <b id="cadDimZ">—</b></span></div>
+              <p>Модель показана для визуального осмотра. Автоматический расчёт контакта и формования будет отдельным этапом.</p>
+            </div>
+            <div class="inspector-footer"><span class="footer-number">01</span><span>СОСТОЯНИЕ ПРОФИЛЯ<br /><b>ПОСЛЕ КЛЕТИ <span id="footerStage">04</span></b></span><span class="footer-line"></span></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <dialog class="info-dialog" id="infoDialog">
+      <form method="dialog"><button class="dialog-close" aria-label="Закрыть">×</button></form>
+      <span class="eyebrow">О МОДЕЛИ</span>
+      <h2>Сначала — наглядная геометрия.<br />Затем — инженерный расчёт.</h2>
+      <p>Сейчас эмулятор показывает упрощённую последовательность изменения поперечного сечения. Он не рассчитывает пластическое течение металла, контактные силы, утонение листа и пружинение.</p>
+      <p>CAD-файл можно загрузить и осмотреть в 3D. Связь импортированной геометрии с расчётом клетей будет следующим этапом разработки.</p>
+      <div class="dialog-note"><span>01</span><span>Следующий этап: проверка геометрии инструмента, зазоров и траектории полосы на ваших реальных вальцах.</span></div>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
