@@ -4,7 +4,7 @@
 
 ## Быстрый запуск на Windows без установки Node.js
 
-Скачайте архив **Rollform-Studio-Windows-Portable.zip** из раздела GitHub Releases, распакуйте его и запустите `start_windows.bat`. В архив уже включены собранное приложение и локальная среда запуска; установка Node.js/npm не требуется. Оставьте окно открытым, пока пользуетесь симулятором.
+Скачайте файл [`release/Rollform-Studio-Windows-Portable.zip`](release/Rollform-Studio-Windows-Portable.zip) из репозитория, распакуйте его и запустите `start_windows.bat`. В архив уже включены собранное приложение и локальная среда запуска; установка Node.js/npm не требуется. Оставьте окно открытым, пока пользуетесь симулятором.
 
 ## Запуск исходного ZIP или на macOS/Linux
 
