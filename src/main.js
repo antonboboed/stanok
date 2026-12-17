@@ -5,11 +5,8 @@ import "./style.css";
 
 const WORLD_SCALE = 0.008;
 const DEFAULT_ROLL_CONTOUR = [
-  { x: -1, r: 0.32 }, { x: -0.88, r: 0.34 }, { x: -0.82, r: 0.72 },
-  { x: -0.72, r: 0.75 }, { x: -0.67, r: 0.58 }, { x: -0.42, r: 0.58 },
-  { x: -0.36, r: 0.94 }, { x: -0.16, r: 0.98 }, { x: 0.16, r: 0.98 },
-  { x: 0.36, r: 0.94 }, { x: 0.42, r: 0.58 }, { x: 0.67, r: 0.58 },
-  { x: 0.72, r: 0.75 }, { x: 0.82, r: 0.72 }, { x: 0.88, r: 0.34 }, { x: 1, r: 0.32 },
+  { x: -1, r: 1 }, { x: -0.75, r: 1 }, { x: -0.5, r: 1 }, { x: -0.25, r: 1 },
+  { x: 0, r: 1 }, { x: 0.25, r: 1 }, { x: 0.5, r: 1 }, { x: 0.75, r: 1 }, { x: 1, r: 1 },
 ];
 const PROFILE_PRESETS = {
   p: { profileWidth: 110, webWidth: 54, wallHeight: 15, lipWidth: 5, bendAngle: 55 },
@@ -179,12 +176,18 @@ function rollContourRadiusAt(axisPosition) {
   return points[points.length - 1]?.r ?? 0.8;
 }
 
+function rollFaceHalfWidth() {
+  const blankHalfWidth = Math.max(state.stripWidth, state.profileWidth) * WORLD_SCALE / 2;
+  // Keep a visible working-face overhang beyond the widest incoming or formed edge.
+  return Math.max(0.69, blankHalfWidth + 0.14);
+}
+
 function effectiveBendAngle() {
   if (state.mode !== "rolls") return state.bendAngle;
-  const halfWidth = Math.max(0.69, state.profileWidth * WORLD_SCALE / 2 + 0.2);
+  const halfWidth = rollFaceHalfWidth();
   const wallPosition = (state.webWidth / 2 + state.wallHeight * 0.58) * WORLD_SCALE / halfWidth;
   const grooveRadius = (rollContourRadiusAt(wallPosition) + rollContourRadiusAt(-wallPosition)) / 2;
-  const contourFactor = clamp(1 + (0.72 - grooveRadius) * 0.55, 0.68, 1.25);
+  const contourFactor = clamp(1 + (1 - grooveRadius) * 0.55, 0.68, 1.25);
   return clamp(state.bendAngle * contourFactor, 15, 90);
 }
 
@@ -237,7 +240,8 @@ function roundPolyline(points, radius) {
 }
 
 function rolledEdgeRadius() {
-  return clamp(Math.max(state.thickness * 0.85, state.bendRadius * 0.48), 0.45, 1.35);
+  // Keep the returned hem legible at the preview scale while following the bend radius.
+  return clamp(Math.max(state.thickness * 1.6, state.bendRadius * 1.1), 1, 3.2);
 }
 
 function buildRightProfileHalf() {
@@ -422,10 +426,44 @@ function sampleSection(progress, materialT) {
   return sampler.points[sampler.points.length - 1];
 }
 
-function stationRollContour(stageProgress, upper, rollRadius, halfWidth, sampleCount = 36) {
-  const materialHalfWidth = Math.min(halfWidth, Math.max(0.001, developedWidth() * WORLD_SCALE / 2));
-  const sideBase = rollRadius * (upper ? 0.99 : 1.01);
-  const manualWeight = 1;
+function sectionHeightEnvelopeAtX(section, targetX) {
+  const minX = Math.min(...section.map((point) => point.x));
+  const maxX = Math.max(...section.map((point) => point.x));
+  if (targetX < minX || targetX > maxX) return { minY: 0, maxY: 0 };
+
+  const tolerance = Math.max(0.001, ((maxX - minX) / Math.max(1, section.length - 1)) * 0.7);
+  let minY = Infinity;
+  let maxY = -Infinity;
+  const includeY = (y) => {
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  };
+
+  for (let index = 1; index < section.length; index += 1) {
+    const a = section[index - 1];
+    const b = section[index];
+    const dx = b.x - a.x;
+    if (Math.abs(dx) < 1e-6) {
+      if (Math.abs(targetX - a.x) <= tolerance) {
+        includeY(a.y);
+        includeY(b.y);
+      }
+      continue;
+    }
+    const local = (targetX - a.x) / dx;
+    if (local >= -1e-6 && local <= 1 + 1e-6) includeY(THREE.MathUtils.lerp(a.y, b.y, clamp(local, 0, 1)));
+  }
+
+  if (!Number.isFinite(minY)) {
+    let nearest = section[0];
+    for (const point of section) if (Math.abs(point.x - targetX) < Math.abs(nearest.x - targetX)) nearest = point;
+    if (Math.abs(nearest.x - targetX) <= tolerance) includeY(nearest.y);
+  }
+  return Number.isFinite(minY) ? { minY, maxY } : { minY: 0, maxY: 0 };
+}
+
+function stationRollContour(stageProgress, upper, rollRadius, halfWidth, sampleCount = 96) {
+  const section = crossSection(stageProgress);
   const minimumRadius = Math.max(0.02, rollRadius * 0.2);
   const maximumRadius = rollRadius * 1.65;
   const maximumOffset = rollRadius * 0.72;
@@ -433,14 +471,15 @@ function stationRollContour(stageProgress, upper, rollRadius, halfWidth, sampleC
 
   for (let index = 0; index <= sampleCount; index += 1) {
     const axial = -halfWidth + (2 * halfWidth * index) / sampleCount;
-    const normalizedAxis = axial / halfWidth;
-    const handContour = rollContourRadiusAt(normalizedAxis);
-    const baseRadius = sideBase * (1 + (handContour - 1) * manualWeight);
-    const materialT = (axial + materialHalfWidth) / (2 * materialHalfWidth);
-    const sheetY = materialT >= 0 && materialT <= 1 ? sampleSection(stageProgress, materialT).y * WORLD_SCALE : 0;
-    const profileOffset = clamp(sheetY, -maximumOffset, maximumOffset);
-    const radius = clamp(baseRadius + (upper ? -profileOffset : profileOffset), minimumRadius, maximumRadius);
-    contour.push({ axial, radius });
+    const handContour = rollContourRadiusAt(axial / halfWidth);
+    const manualCorrection = clamp((handContour - 1) * rollRadius * 0.65, -rollRadius * 0.25, rollRadius * 0.18);
+    const envelope = sectionHeightEnvelopeAtX(section, axial / WORLD_SCALE);
+    const upperOffset = clamp(envelope.maxY * WORLD_SCALE, -maximumOffset, maximumOffset);
+    const lowerOffset = clamp(envelope.minY * WORLD_SCALE, -maximumOffset, maximumOffset);
+    const radius = upper
+      ? rollRadius - upperOffset + manualCorrection
+      : rollRadius + lowerOffset - manualCorrection;
+    contour.push({ axial, radius: clamp(radius, minimumRadius, maximumRadius) });
   }
   return contour;
 }
@@ -700,7 +739,7 @@ function drawRollPairPreview() {
   const stage = state.selectedStage;
   const progress = currentProgress(stage);
   const rollRadius = clamp(state.rollDiameter * WORLD_SCALE / 2, 0.12, 0.85);
-  const halfWidth = Math.max(0.69, developedWidth() * WORLD_SCALE / 2 + 0.2);
+  const halfWidth = rollFaceHalfWidth();
   const upper = stationRollContour(progress, true, rollRadius, halfWidth);
   const lower = stationRollContour(progress, false, rollRadius, halfWidth);
   const nominalRadiusMm = rollRadius / WORLD_SCALE;
@@ -838,7 +877,7 @@ function makeRoll(stageProgress, upper, rollRadius, halfWidth) {
 }
 
 function buildStripMesh(lineLength, planeY) {
-  const acrossSegments = 84;
+  const acrossSegments = 112;
   const lengthSegments = Math.max(52, state.stations * 16);
   const topPositions = [];
   const bottomPositions = [];
@@ -951,7 +990,7 @@ function addMachineFrame() {
   const lowerY = stripPlaneY - rollRadius - gap / 2;
   const upperY = stripPlaneY + rollRadius + gap / 2;
   const supportTop = upperY + rollRadius + 0.2;
-  const halfWidth = Math.max(0.69, developedWidth() * WORLD_SCALE / 2 + 0.2);
+  const halfWidth = rollFaceHalfWidth();
   const supportX = halfWidth + 0.14;
   const railX = supportX + 0.12;
   const frameBlue = createMaterial("#1a4e71", { metalness: 0.46, roughness: 0.42 });
@@ -1557,7 +1596,7 @@ function removeCadModel() {
 
 function downloadRollProfilesDxf() {
   const rollRadius = clamp(state.rollDiameter * WORLD_SCALE / 2, 0.12, 0.85);
-  const halfWidth = Math.max(0.69, developedWidth() * WORLD_SCALE / 2 + 0.2);
+  const halfWidth = rollFaceHalfWidth();
   const profiles = Array.from({ length: state.stations }, (_, index) => {
     const progress = (index + 1) / state.stations;
     return {
@@ -1689,7 +1728,7 @@ function exportProject() {
       approximateStationProfilesMm: Array.from({ length: state.stations }, (_, index) => {
         const progress = (index + 1) / state.stations;
         const rollRadius = clamp(state.rollDiameter * WORLD_SCALE / 2, 0.12, 0.85);
-        const halfWidth = Math.max(0.69, developedWidth() * WORLD_SCALE / 2 + 0.2);
+        const halfWidth = rollFaceHalfWidth();
         const toMillimeters = (contour) => contour.map(({ axial, radius }) => ({
           axialMm: round(axial / WORLD_SCALE, 2),
           radiusMm: round(radius / WORLD_SCALE, 2),
