@@ -161,7 +161,7 @@
                   <span>Диаметр рабочего вальца</span>
                   <span class="number-input-wrap"><input id="rollDiameter" type="number" min="30" max="180" step="1" value="55" /><em>мм</em></span>
                 </label>
-                <div class="profile-hem-note"><span>↗</span><span>Обе кромки<br /><b>завальцованы</b></span></div>
+                <div class="profile-hem-note"><span>↶</span><span>Кромки<br /><b>внутрь профиля</b></span></div>
               </div>
               <div class="slider-control gap-control">
                 <div class="slider-label"><label for="rollGap">Межвалковый зазор</label><span><b id="rollGapValue">0,65</b> <small>мм</small></span></div>
@@ -214,7 +214,7 @@
             </div>
             <div class="scene-wrap" id="sceneWrap">
               <div class="scene-loading" id="sceneLoading"><span class="loading-spinner"></span><span>Собираем линию…</span></div>
-              <div class="scene-tag scene-tag-left"><span class="tag-symbol">RF</span><span><b id="sceneStageLabel">КЛЕТЬ 04 / 07</b><small>ПОПЕРЕЧНОЕ СЕЧЕНИЕ МЕНЯЕТСЯ ПО ПРОХОДАМ</small></span></div>
+              <div class="scene-tag scene-tag-left"><span class="tag-symbol">RF</span><span><b id="sceneStageLabel">КЛЕТЬ 04 / 07</b><small id="sceneStageRole">КРОМКИ ВНУТРЬ → ЗАТЕМ ПРОФИЛЬ</small></span></div>
               <div class="scene-tag scene-tag-right"><span class="scene-axis"><i>X</i><i>Y</i><i>Z</i></span><span class="scene-view-name">АКСОНОМЕТРИЯ</span></div>
               <div class="scene-cad-tag is-hidden" id="cadSceneTag"><span class="cad-tag-dot"></span><span id="cadSceneLabel">CAD МОДЕЛЬ</span><button id="removeCadButton" title="Убрать CAD-модель" aria-label="Убрать CAD-модель">×</button></div>
               <div class="scene-hint"><span>DRAG</span> вращение <span class="hint-separator">·</span> <span>SCROLL</span> масштаб</div>
@@ -237,13 +237,13 @@
             <div class="summary-item"><span class="summary-icon station-icon">▥</span><div><small>КЛЕТИ</small><b><span id="summaryStations">7</span> рабочих пар</b></div></div>
             <div class="summary-item summary-status"><span class="status-check">✓</span><div><small>СТАТУС</small><b>Геометрия обновлена</b></div></div>
           </section>
-          <div class="simulation-disclaimer"><span class="disclaimer-icon">i</span><span><b>Предварительная геометрическая модель.</b> Не является инженерным расчётом деформации, усилий или пружинения.</span><button id="disclaimerMore">Подробнее</button></div>
+          <div class="simulation-disclaimer"><span class="disclaimer-icon">i</span><span><b>Предварительная геометрическая модель.</b> Схема клетей иллюстративна: реальная последовательность зависит от сечения и оснастки; это не инженерный расчёт деформации, усилий или пружинения.</span><button id="disclaimerMore">Подробнее</button></div>
         </main>
 
         <aside class="sidebar inspector-sidebar" aria-label="Результат моделирования">
           <div class="sidebar-scroll inspector-scroll">
             <div class="inspector-heading">
-              <div><span class="eyebrow">РЕЗУЛЬТАТ ПРОХОДА</span><h2 id="inspectorStageTitle">Клеть 04</h2></div>
+              <div><span class="eyebrow">РЕЗУЛЬТАТ ПРОХОДА</span><h2 id="inspectorStageTitle">Клеть 04</h2><p class="stage-role-description" id="stageRoleDescription">Последовательность зависит от выбранного сечения.</p></div>
               <span class="stage-chip" id="stageChip">04 / 07</span>
             </div>
             <div class="profile-card">
@@ -263,7 +263,7 @@
               <button class="roll-dxf-button" id="downloadRollDxfButton" type="button" title="Скачать DXF-профили всех верхних и нижних вальцов по клетям">Скачать профили всех вальцов · DXF</button>
             </div>
             <div class="metrics-grid">
-              <div class="metric-card"><span>УГОЛ ЗАГИБА</span><strong><b id="metricAngle">41</b><small>°</small></strong><em id="metricAngleDelta">+10° к прошлой клети</em></div>
+              <div class="metric-card"><span id="metricAngleLabel">УГОЛ ПРОФИЛЯ</span><strong><b id="metricAngle">41</b><small>°</small></strong><em id="metricAngleDelta">+10° к прошлой клети</em></div>
               <div class="metric-card"><span>РАДИУС ГИБА</span><strong><b id="metricRadius">1,5</b><small>мм</small></strong><em>внутренний · задано</em></div>
               <div class="metric-card"><span>РАЗВЁРТКА</span><strong><b id="metricDeveloped">120</b><small>мм</small></strong><em>оценка по сегментам</em></div>
               <div class="metric-card"><span>ВЫСОТА ПРОФИЛЯ</span><strong><b id="metricHeight">11</b><small>мм</small></strong><em>геометрическая оценка</em></div>

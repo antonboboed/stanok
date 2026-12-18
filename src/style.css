@@ -242,9 +242,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 
 .inspector-sidebar { position: relative; }
 .inspector-scroll { padding: 0 15px 0; }
-.inspector-heading { display: flex; align-items: center; justify-content: space-between; padding: 22px 3px 17px; }
+.inspector-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 22px 3px 17px; }
+.inspector-heading > div { min-width: 0; flex: 1; }
 .inspector-heading h2 { margin: 5px 0 0; color: #263b49; font-size: 18px; letter-spacing: -.04em; }
-.stage-chip { padding: 6px 8px; border: 1px solid #dcebed; border-radius: 5px; background: #f2f8f8; color: #45858b; font-family: var(--mono); font-size: 8px; }
+.stage-role-description { max-width: 280px; margin: 6px 0 0; color: #84939a; font-size: 8px; line-height: 1.45; }
+.stage-chip { flex: 0 0 auto; margin-top: 1px; padding: 6px 8px; border: 1px solid #dcebed; border-radius: 5px; background: #f2f8f8; color: #45858b; font-family: var(--mono); font-size: 8px; }
 .profile-card { overflow: hidden; border: 1px solid #e7ecef; border-radius: 9px; background: #fff; }
 .roll-pair-card { margin-top: 8px; overflow: hidden; border: 1px solid #e7ecef; border-radius: 9px; background: #fff; }
 .roll-pair-heading { min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px 0; }
@@ -305,7 +307,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .station-row.is-selected { background: #f0f7f7; }
 .station-row.is-selected .row-number { border-color: #b8d8d9; background: #deeff0; color: #287783; }
 .row-number { width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid #e9eef0; border-radius: 5px; color: #a2adb3; font-family: var(--mono); font-size: 7px; }
-.row-name { color: #778791; font-size: 8px; font-weight: 600; }
+.row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #778791; font-size: 8px; font-weight: 600; }
 .station-row.is-selected .row-name { color: #3d6d78; }
 .row-angle { color: #8e9da5; font-family: var(--mono); font-size: 8px; }
 .station-row.is-selected .row-angle { color: #2d7782; }

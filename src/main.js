@@ -65,6 +65,7 @@ let occtPromise;
 let activeCadFile = null;
 let activeContourDrag = -1;
 let targetProfileCache = null;
+let baseTargetProfileCache = null;
 let sectionSamplerCache = new Map();
 let resizeObserver;
 
@@ -109,7 +110,9 @@ const dom = {
   speedButton: $("speedButton"),
   speedValue: $("speedValue"),
   sceneStageLabel: $("sceneStageLabel"),
+  sceneStageRole: $("sceneStageRole"),
   inspectorStageTitle: $("inspectorStageTitle"),
+  stageRoleDescription: $("stageRoleDescription"),
   stageChip: $("stageChip"),
   sectionPreview: $("sectionPreview"),
   rollPairPreview: $("rollPairPreview"),
@@ -117,6 +120,7 @@ const dom = {
   rollPairDeviation: $("rollPairDeviation"),
   downloadRollDxfButton: $("downloadRollDxfButton"),
   sectionThickness: $("sectionThickness"),
+  metricAngleLabel: $("metricAngleLabel"),
   metricAngle: $("metricAngle"),
   metricAngleDelta: $("metricAngleDelta"),
   metricRadius: $("metricRadius"),
@@ -201,6 +205,86 @@ function currentProgress(stage = state.selectedStage) {
   return clamp(stage / Math.max(1, state.stations), 0, 1);
 }
 
+function formingPlan() {
+  const total = Math.max(1, Math.round(state.stations));
+  if (total === 1) return { total, edgeStations: 0, profileStations: 1, finishStations: 0 };
+
+  const hasFinishingFeature = ["p", "m", "r"].includes(state.profileType);
+  const finishStations = total >= 4 && hasFinishingFeature ? 1 : 0;
+  const maxEdgeStations = Math.max(1, total - finishStations - 1);
+  const edgeStations = Math.min(maxEdgeStations, Math.max(1, Math.round(total * 0.3)));
+  return {
+    total,
+    edgeStations,
+    profileStations: total - edgeStations - finishStations,
+    finishStations,
+  };
+}
+
+function formingProgressAt(progress) {
+  const plan = formingPlan();
+  const position = clamp(progress, 0, 1) * plan.total;
+  if (plan.total === 1) return { edge: 0, profile: ease(position), finish: 0, plan };
+
+  const edge = ease(clamp(position / Math.max(1, plan.edgeStations), 0, 1));
+  const profile = ease(clamp((position - plan.edgeStations) / Math.max(1, plan.profileStations), 0, 1));
+  const finish = plan.finishStations
+    ? ease(clamp((position - plan.edgeStations - plan.profileStations) / plan.finishStations, 0, 1))
+    : 0;
+  return { edge, profile, finish, plan };
+}
+
+function stationRole(stage) {
+  const plan = formingPlan();
+  if (stage <= 0) return { key: "feed", short: "Входная полоса", title: "Плоская заготовка", detail: "Плоская полоса до начала формования." };
+  if (plan.total === 1) return { key: "profile", short: "Кромки + профиль", title: "Совмещённый проход", detail: "При одной клети модель совмещает подгиб кромок внутрь и формирование выбранного сечения." };
+  if (stage <= plan.edgeStations) {
+    const singleEdgePass = plan.edgeStations === 1;
+    const finalEdgePass = stage === plan.edgeStations;
+    return {
+      key: "edge",
+      short: singleEdgePass ? "Завальцовка кромок внутрь" : finalEdgePass ? "Доводка кромок внутрь" : "Подгиб кромок внутрь",
+      title: singleEdgePass ? "Завальцовка кромок" : finalEdgePass ? "Завершение завальцовки" : "Начало завальцовки",
+      detail: singleEdgePass
+        ? "В этой клети выполняется возвратный подгиб обеих кромок внутрь; середина полосы остаётся плоской."
+        : finalEdgePass
+          ? "Закрывает возвратный подгиб обеих кромок; основная часть полосы пока остаётся плоской."
+          : "Постепенно загибает обе кромки внутрь, к телу будущего профиля; середина полосы остаётся плоской.",
+    };
+  }
+  if (stage <= plan.edgeStations + plan.profileStations) {
+    const profilePass = stage - plan.edgeStations;
+    const integratedFinish = !plan.finishStations && stage === plan.total;
+    const profileDetails = {
+      p: plan.finishStations
+        ? "Для П-профиля поднимает боковые стенки и полки; рёбра жёсткости отложены на финишную клеть."
+        : "Для П-профиля поднимает боковые стенки и полки; рёбра формируются вместе с основным сечением.",
+      m: plan.finishStations
+        ? "Для М-профиля формирует наклонные участки и полки; центральное ребро оставлено на финишную клеть."
+        : "Для М-профиля формирует наклонные участки, полки и центральное ребро в основной фазе.",
+      r: plan.finishStations
+        ? "Формирует дугообразное R-сечение; центральное ребро отложено на финишную клеть."
+        : "Формирует дугообразное R-сечение и центральное ребро в основной фазе.",
+      c: "Постепенно меняет основное сечение C-профиля; фактическая раскладка проходов зависит от оснастки.",
+      z: "Формирует основание и наклонные участки Z-профиля, сохраняя завальцованные кромки.",
+    };
+    const detail = profileDetails[state.profileType] || "Постепенно формирует выбранное сечение; точная последовательность зависит от профиля и оснастки.";
+    return {
+      key: "profile",
+      short: integratedFinish ? "Профиль и калибровка" : profilePass === 1 ? "Подъём профиля" : "Формирование сечения",
+      title: integratedFinish ? "Завершение и доводка" : profilePass === 1 ? "Начало формирования" : "Формирование сечения",
+      detail: integratedFinish ? `${detail} Последняя клеть доводит размеры; отдельная калибровочная клеть в этой схеме не выделена.` : detail,
+    };
+  }
+  const hasStiffener = ["p", "m", "r"].includes(state.profileType);
+  return {
+    key: "finish",
+    short: hasStiffener ? "Ребро и калибровка" : "Калибровка профиля",
+    title: hasStiffener ? "Ребро и калибровка" : "Калибровка сечения",
+    detail: hasStiffener ? "Доформирует предусмотренное сечением ребро жёсткости и калибрует профиль." : "Стабилизирует углы и размеры готового сечения.",
+  };
+}
+
 function roundPolyline(points, radius) {
   if (radius <= 0.05 || points.length < 3) return points;
   const result = [points[0]];
@@ -244,7 +328,7 @@ function rolledEdgeRadius() {
   return clamp(Math.max(state.thickness * 1.6, state.bendRadius * 1.1), 1, 3.2);
 }
 
-function buildRightProfileHalf() {
+function buildRightProfileHalf(includeStiffeners = true) {
   const halfWidth = Math.max(20, state.profileWidth / 2);
   const edgeX = halfWidth - rolledEdgeRadius();
   const height = Math.max(3, state.wallHeight);
@@ -255,10 +339,12 @@ function buildRightProfileHalf() {
     const topHalf = Math.min(state.webWidth / 2, halfWidth * 0.7);
     const footX = Math.min(edgeX - 2, topHalf + slopeRun);
     const points = [{ x: 0, y: height }];
-    for (let ribX = 5; ribX < topHalf - 2; ribX += 12) {
-      if (ribX - 1 > points[points.length - 1].x) points.push({ x: ribX - 1, y: height });
-      points.push({ x: ribX, y: height - Math.min(0.8, height * 0.07) });
-      points.push({ x: ribX + 1, y: height });
+    if (includeStiffeners) {
+      for (let ribX = 5; ribX < topHalf - 2; ribX += 12) {
+        if (ribX - 1 > points[points.length - 1].x) points.push({ x: ribX - 1, y: height });
+        points.push({ x: ribX, y: height - Math.min(0.8, height * 0.07) });
+        points.push({ x: ribX + 1, y: height });
+      }
     }
     if (topHalf > points[points.length - 1].x + 0.5) points.push({ x: topHalf, y: height });
     points.push({ x: footX, y: 0 }, { x: edgeX, y: 0 });
@@ -272,22 +358,23 @@ function buildRightProfileHalf() {
     const outerBase = Math.max(shelfStart + 2, edgeX - 2);
     const shelfEnd = Math.max(shelfStart + 4, outerBase - Math.min(slopeRun, 12));
     const safeShelfEnd = Math.min(shelfEnd, outerBase - 0.5);
-    return [
-      { x: 0, y: 0 },
-      { x: centerHalf, y: 0 },
-      { x: centerHalf + 1.4, y: 1.1 },
-      { x: centerHalf + 2.8, y: 0 },
+    const points = [{ x: 0, y: 0 }, { x: centerHalf, y: 0 }];
+    if (includeStiffeners) points.push({ x: centerHalf + 1.4, y: 1.1 }, { x: centerHalf + 2.8, y: 0 });
+    points.push(
       { x: riseStart, y: 0 },
       { x: shelfStart, y: height },
       { x: safeShelfEnd, y: height },
       { x: outerBase, y: 0 },
       { x: edgeX, y: 0 },
-    ];
+    );
+    return points;
   }
 
   if (state.profileType === "r") {
     const archHalf = Math.min(state.webWidth / 2, halfWidth - 8);
-    const points = [{ x: 0, y: height - 0.45 }, { x: 1.2, y: height }, { x: 2.4, y: height - 0.45 }, { x: 3.6, y: height }];
+    const points = includeStiffeners
+      ? [{ x: 0, y: height - 0.45 }, { x: 1.2, y: height }, { x: 2.4, y: height - 0.45 }, { x: 3.6, y: height }]
+      : [{ x: 0, y: height }];
     const startX = points[points.length - 1].x;
     const samples = 20;
     for (let index = 1; index <= samples; index += 1) {
@@ -310,6 +397,24 @@ function buildRightProfileHalf() {
   return [{ x: 0, y: 0 }, { x: baseHalf, y: 0 }, wallEnd, { x: edgeX, y: wallEnd.y }];
 }
 
+function rolledEdgeExtension(edge, tangent) {
+  // Roll the hem around the opposite side of the incoming sheet face; keep its return leg aimed toward the web.
+  const normal = { x: tangent.y, y: -tangent.x };
+  const radius = rolledEdgeRadius();
+  const center = { x: edge.x + normal.x * radius, y: edge.y + normal.y * radius };
+  const startAngle = Math.atan2(-normal.y, -normal.x);
+  const steps = 12;
+  const extension = [];
+  for (let step = 1; step <= steps; step += 1) {
+    const angle = startAngle - Math.PI * step / steps;
+    extension.push({ x: center.x + radius * Math.cos(angle), y: center.y + radius * Math.sin(angle) });
+  }
+  const hemLength = Math.max(3, state.lipWidth);
+  const end = extension[extension.length - 1];
+  extension.push({ x: end.x - tangent.x * hemLength, y: end.y - tangent.y * hemLength });
+  return extension;
+}
+
 function appendRolledEdge(points) {
   if (points.length < 2) return points;
   const edge = points[points.length - 1];
@@ -318,32 +423,22 @@ function appendRolledEdge(points) {
   const dy = edge.y - previous.y;
   const tangentLength = Math.hypot(dx, dy) || 1;
   const tangent = { x: dx / tangentLength, y: dy / tangentLength };
-  const normal = { x: -tangent.y, y: tangent.x };
-  const radius = rolledEdgeRadius();
-  const center = { x: edge.x + normal.x * radius, y: edge.y + normal.y * radius };
-  const startAngle = Math.atan2(-normal.y, -normal.x);
-  const steps = 12;
-  const result = [...points];
-  for (let step = 1; step <= steps; step += 1) {
-    const angle = startAngle + Math.PI * step / steps;
-    result.push({ x: center.x + radius * Math.cos(angle), y: center.y + radius * Math.sin(angle) });
-  }
-  const hemLength = Math.max(3, state.lipWidth);
-  const end = result[result.length - 1];
-  result.push({ x: end.x - tangent.x * hemLength, y: end.y - tangent.y * hemLength });
-  return result;
+  return [...points, ...rolledEdgeExtension(edge, tangent)];
 }
 
-function targetProfilePoints() {
-  if (targetProfileCache) return targetProfileCache;
-  const roundedHalf = roundPolyline(buildRightProfileHalf(), state.bendRadius);
+function targetProfilePoints(includeStiffeners = true) {
+  const cached = includeStiffeners ? targetProfileCache : baseTargetProfileCache;
+  if (cached) return cached;
+  const roundedHalf = roundPolyline(buildRightProfileHalf(includeStiffeners), state.bendRadius);
   const right = appendRolledEdge(roundedHalf);
   const left = right.map((point) => ({
     x: -point.x,
     y: state.profileType === "z" ? -point.y : point.y,
   })).reverse();
-  targetProfileCache = [...left, ...right.slice(1)];
-  return targetProfileCache;
+  const points = [...left, ...right.slice(1)];
+  if (includeStiffeners) targetProfileCache = points;
+  else baseTargetProfileCache = points;
+  return points;
 }
 
 function developedWidth() {
@@ -352,20 +447,49 @@ function developedWidth() {
   return lengths[lengths.length - 1] || state.stripWidth;
 }
 
+function hemOnlyProfilePoints() {
+  const rightHem = [{ x: 0, y: 0 }, ...rolledEdgeExtension({ x: 0, y: 0 }, { x: 1, y: 0 })];
+  const hemLength = crossSectionLengths(rightHem).at(-1) || 1;
+  const bodyHalfWidth = Math.max(0, state.stripWidth / 2 - hemLength);
+  const leftHem = rightHem.map((point) => ({
+    x: -point.x - bodyHalfWidth,
+    y: state.profileType === "z" ? -point.y : point.y,
+  })).reverse();
+  const rightPath = rightHem.slice(1).map((point) => ({ x: point.x + bodyHalfWidth, y: point.y }));
+  return [...leftHem, { x: bodyHalfWidth, y: 0 }, ...rightPath];
+}
+
 function crossSection(progress = currentProgress()) {
   const t = clamp(progress, 0, 1);
-  const targetPoints = targetProfilePoints();
-  const targetLengths = crossSectionLengths(targetPoints);
+  const phases = formingProgressAt(t);
+  const flatHemPoints = hemOnlyProfilePoints();
+  const flatHemLengths = crossSectionLengths(flatHemPoints);
+  const finalPoints = targetProfilePoints(true);
+  const finalLengths = crossSectionLengths(finalPoints);
+  const profilePoints = phases.plan.finishStations ? targetProfilePoints(false) : finalPoints;
+  const profileLengths = profilePoints === finalPoints ? finalLengths : crossSectionLengths(profilePoints);
   const sampleCount = 128;
   const section = [];
+
   for (let index = 0; index <= sampleCount; index += 1) {
     const materialT = index / sampleCount;
-    const target = samplePolyline(targetPoints, targetLengths, materialT);
-    const flatX = (materialT - 0.5) * state.stripWidth;
-    section.push({
-      x: THREE.MathUtils.lerp(flatX, target.x, t),
-      y: target.y * t,
-    });
+    const flat = { x: (materialT - 0.5) * state.stripWidth, y: 0 };
+    const edgeForm = samplePolyline(flatHemPoints, flatHemLengths, materialT);
+    const bodyForm = samplePolyline(profilePoints, profileLengths, materialT);
+    const finalForm = samplePolyline(finalPoints, finalLengths, materialT);
+    let formed = {
+      x: THREE.MathUtils.lerp(flat.x, edgeForm.x, phases.edge),
+      y: THREE.MathUtils.lerp(flat.y, edgeForm.y, phases.edge),
+    };
+    formed = {
+      x: THREE.MathUtils.lerp(formed.x, bodyForm.x, phases.profile),
+      y: THREE.MathUtils.lerp(formed.y, bodyForm.y, phases.profile),
+    };
+    formed = {
+      x: THREE.MathUtils.lerp(formed.x, finalForm.x, phases.finish),
+      y: THREE.MathUtils.lerp(formed.y, finalForm.y, phases.finish),
+    };
+    section.push(formed);
   }
   return section;
 }
@@ -534,6 +658,7 @@ function setStage(stage, { updateScene = true } = {}) {
 
 function updateAllUI() {
   targetProfileCache = null;
+  baseTargetProfileCache = null;
   sectionSamplerCache.clear();
   dom.materialSelect.value = state.material;
   if (document.activeElement !== dom.stripWidth) dom.stripWidth.value = state.stripWidth;
@@ -577,11 +702,11 @@ function updateAllUI() {
   $("lipWidthLabel").textContent = "Длина завальцовки";
   $("bendAngleLabel").textContent = state.mode === "rolls" ? "Угол рабочего контура" : "Угол боковой стенки";
   dom.modeDescription.textContent = state.mode === "rolls"
-    ? "Изменяйте базовый контур вальца: каждая клеть получает свою верхнюю и нижнюю форму по этапу."
-    : `Выберите ${PROFILE_NAMES[state.profileType]} — для каждой клети строится отдельная пара вальцов по промежуточному сечению.`;
+    ? "Контур каждой пары формируется по проходу: сначала кромки завальцовываются внутрь, затем поднимается основное сечение."
+    : `Для ${PROFILE_NAMES[state.profileType]} сначала задаётся завальцовка кромок внутрь, затем профиль формируется по клетям и калибруется на выходе.`;
   $("viewSubtitle").textContent = state.mode === "rolls"
-    ? "Параметрический базовый контур · индивидуальная геометрия каждой клети"
-    : "Целевой профиль · автоматически разработанные контуры пар вальцов";
+    ? "Подгиб кромок внутрь → постепенное формирование выбранного сечения"
+    : "Сначала завальцовка кромок · затем формирование профиля";
 
   document.querySelectorAll(".mode-tab").forEach((button) => {
     const active = button.dataset.mode === state.mode;
@@ -629,6 +754,14 @@ function drawContourEditor() {
   dom.rollContourEditor.innerHTML = `${horizontalGrid}${verticalGrid}<line class="contour-base" x1="10" y1="72" x2="230" y2="72" /><path class="contour-area" d="${area}" /><path class="contour-line" d="${path}" />${nodes}`;
 }
 
+function stationAngleLabel(stage) {
+  if (stage <= 0) return "0°";
+  const role = stationRole(stage);
+  const phases = formingProgressAt(currentProgress(stage));
+  if (role.key === "edge") return `${Math.round(180 * phases.edge)}°`;
+  return `${Math.round(effectiveBendAngle() * phases.profile)}°`;
+}
+
 function renderStationList() {
   const count = state.stations;
   dom.stationRange.value = count;
@@ -642,12 +775,13 @@ function renderStationList() {
     return `<span class="${active}"></span>`;
   }).join("");
 
+  const feedRole = stationRole(0);
   const rows = [
-    `<button class="station-row ${state.selectedStage === 0 ? "is-selected" : ""}" data-stage="0"><span class="row-number">IN</span><span class="row-name">Входная полоса</span><span class="row-angle">0°</span></button>`,
+    `<button class="station-row ${state.selectedStage === 0 ? "is-selected" : ""}" data-stage="0" title="${feedRole.detail}"><span class="row-number">IN</span><span class="row-name">${feedRole.short}</span><span class="row-angle">0°</span></button>`,
   ];
   for (let i = 1; i <= count; i += 1) {
-    const angle = effectiveBendAngle() * i / count;
-    rows.push(`<button class="station-row ${state.selectedStage === i ? "is-selected" : ""}" data-stage="${i}"><span class="row-number">${padded(i)}</span><span class="row-name">Клеть ${padded(i)}</span><span class="row-angle">${Math.round(angle)}°</span></button>`);
+    const role = stationRole(i);
+    rows.push(`<button class="station-row ${state.selectedStage === i ? "is-selected" : ""}" data-stage="${i}" title="${role.detail}"><span class="row-number">${padded(i)}</span><span class="row-name">${role.short}</span><span class="row-angle">${stationAngleLabel(i)}</span></button>`);
   }
   dom.stationList.innerHTML = rows.join("");
   dom.stationList.querySelectorAll(".station-row").forEach((row) => {
@@ -660,23 +794,40 @@ function updateStageUI() {
   const stage = state.selectedStage;
   const count = state.stations;
   const progress = currentProgress(stage);
-  const targetAngle = effectiveBendAngle();
-  const angle = targetAngle * progress;
-  const previousAngle = stage > 0 ? targetAngle * Math.max(0, stage - 1) / count : 0;
-  const delta = angle - previousAngle;
+  const phases = formingProgressAt(progress);
+  const role = stationRole(stage);
+  const previousPhases = formingProgressAt(currentProgress(Math.max(0, stage - 1)));
+  const profileAngle = effectiveBendAngle();
+  const angle = role.key === "edge" ? 180 * phases.edge : profileAngle * phases.profile;
+  const delta = role.key === "edge"
+    ? 180 * Math.max(0, phases.edge - previousPhases.edge)
+    : profileAngle * Math.max(0, phases.profile - previousPhases.profile);
   const profile = crossSection(progress);
   const minY = Math.min(...profile.map((point) => point.y));
   const maxY = Math.max(...profile.map((point) => point.y));
   const height = Math.max(0, maxY - minY);
-  const title = stage === 0 ? "Входная полоса" : `Клеть ${padded(stage)}`;
+  const title = stage === 0 ? "Входная полоса" : `Клеть ${padded(stage)} · ${role.title}`;
+  const integratedFinish = count > 1 && stage === count && !phases.plan.finishStations;
+  const timelineRole = role.key === "edge" ? "КРОМКИ" : role.key === "finish" || integratedFinish ? "ФИНИШ" : role.key === "profile" ? "ПРОФИЛЬ" : "ВХОД";
+  const stageText = stage === 0 ? "ВХОДНАЯ ПОЛОСА" : `КЛЕТЬ ${padded(stage)} · ${timelineRole}`;
 
-  dom.timelineStageText.textContent = stage === 0 ? "ВХОДНАЯ ПОЛОСА" : `КЛЕТЬ ${padded(stage)} / ${padded(count)}`;
+  dom.timelineStageText.textContent = stageText;
   dom.timelineProgressText.textContent = `${stage} / ${count} клетей`;
   dom.sceneStageLabel.textContent = stage === 0 ? "ВХОДНАЯ ПОЛОСА" : `КЛЕТЬ ${padded(stage)} / ${padded(count)}`;
+  dom.sceneStageRole.textContent = stage === 0 ? "ПЛОСКАЯ ПОЛОСА ДО ФОРМУЮЩИХ КЛЕТЕЙ" : role.short.toUpperCase();
   dom.inspectorStageTitle.textContent = title;
+  dom.inspectorStageTitle.title = role.detail;
+  dom.stageRoleDescription.textContent = role.detail;
   dom.stageChip.textContent = `${padded(stage)} / ${padded(count)}`;
+  dom.metricAngleLabel.textContent = role.key === "edge" ? "УГОЛ ЗАВАЛЬЦОВКИ" : "УГОЛ ПРОФИЛЯ";
   dom.metricAngle.textContent = String(Math.round(angle));
-  dom.metricAngleDelta.textContent = stage === 0 ? "плоское исходное состояние" : `+${Math.round(delta)}° к прошлой клети`;
+  dom.metricAngleDelta.textContent = stage === 0
+    ? "плоское исходное состояние"
+    : role.key === "finish"
+      ? "финишное ребро и калибровка"
+      : integratedFinish
+        ? `+${Math.round(delta)}° · финальная доводка`
+        : `+${Math.round(delta)}° за проход`;
   dom.metricRadius.textContent = fmt(state.bendRadius, 1);
   dom.metricDeveloped.textContent = String(round(developedWidth(), 0));
   dom.metricHeight.textContent = String(round(height, 1));
@@ -713,7 +864,9 @@ function drawSectionPreview() {
   const screenPoints = points.map(project);
   const path = screenPoints.map((point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(" ");
   const fillPath = `${path} L${screenPoints[screenPoints.length - 1].x.toFixed(2)} ${baseline} L${screenPoints[0].x.toFixed(2)} ${baseline} Z`;
-  const angle = Math.round(effectiveBendAngle() * progress);
+  const phases = formingProgressAt(progress);
+  const role = stationRole(state.selectedStage);
+  const angle = Math.round(role.key === "edge" ? 180 * phases.edge : effectiveBendAngle() * phases.profile);
   const webLeft = project({ x: -state.webWidth / 2, y: 0 });
   const webRight = project({ x: state.webWidth / 2, y: 0 });
   const midWeb = (webLeft.x + webRight.x) / 2;
@@ -750,7 +903,8 @@ function drawRollPairPreview() {
   const lowerPath = lower.map((point, index) => `${index ? "L" : "M"}${xFor(index, lower.length).toFixed(2)} ${(86 + (point.radius / WORLD_SCALE - nominalRadiusMm) * verticalScale).toFixed(2)}`).join(" ");
   const axialHalfWidthMm = halfWidth / WORLD_SCALE;
 
-  dom.rollPairStage.textContent = stage === 0 ? "ВХОД · ДО ФОРМОВАНИЯ" : `КЛЕТЬ ${padded(stage)} / ${padded(state.stations)}`;
+  const role = stationRole(stage);
+  dom.rollPairStage.textContent = stage === 0 ? "ВХОД · ПЛОСКАЯ ПОЛОСА" : `КЛЕТЬ ${padded(stage)} · ${role.short.toUpperCase()}`;
   dom.rollPairDeviation.textContent = `Отклонение радиуса от номинала: до ${fmt(maxDeviationMm, 1)} мм`;
   dom.rollPairPreview.innerHTML = `
     <line class="tool-preview-nominal" x1="14" y1="34" x2="266" y2="34" />
