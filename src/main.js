@@ -1,13 +1,10 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import occtWasmUrl from "occt-import-js/dist/occt-import-js.wasm?url";
 import "./style.css";
 
 const WORLD_SCALE = 0.008;
-const DEFAULT_ROLL_CONTOUR = [
-  { x: -1, r: 1 }, { x: -0.75, r: 1 }, { x: -0.5, r: 1 }, { x: -0.25, r: 1 },
-  { x: 0, r: 1 }, { x: 0.25, r: 1 }, { x: 0.5, r: 1 }, { x: 0.75, r: 1 }, { x: 1, r: 1 },
-];
+const ROLL_DIAMETER_MM = 55;
+const ROLL_GAP_MM = 0.65;
 const PROFILE_PRESETS = {
   p: { profileWidth: 110, webWidth: 54, wallHeight: 15, lipWidth: 5, bendAngle: 55 },
   m: { profileWidth: 113, webWidth: 13, wallHeight: 12, lipWidth: 5, bendAngle: 55 },
@@ -15,10 +12,8 @@ const PROFILE_PRESETS = {
   c: { profileWidth: 120, webWidth: 72, wallHeight: 16, lipWidth: 5, bendAngle: 72 },
   z: { profileWidth: 113, webWidth: 70, wallHeight: 15, lipWidth: 5, bendAngle: 60 },
 };
-const PROFILE_NAMES = { p: "П-ПРОФИЛЬ", m: "М-ПРОФИЛЬ", r: "R-ПРОФИЛЬ", c: "C-ПРОФИЛЬ", z: "Z-ПРОФИЛЬ" };
+const PROFILE_NAMES = { p: "П-ПРОФИЛЬ", m: "М-ПРОФИЛЬ", r: "R-ПРОФИЛЬ", c: "C-ПРОФИЛЬ", z: "Z-ПРОФИЛЬ", custom: "СВОЙ ПРОФИЛЬ" };
 const INITIAL_STATE = {
-  mode: "profile",
-  source: "parametric",
   material: "galvanized",
   profileType: "p",
   stripWidth: 140,
@@ -31,14 +26,13 @@ const INITIAL_STATE = {
   lipWidth: 5,
   bendAngle: 55,
   bendRadius: 1.5,
-  rollDiameter: 55,
-  rollGap: 0.65,
   selectedStage: 4,
-  rollContour: DEFAULT_ROLL_CONTOUR,
+  customProfilePoints: null,
+  customProfileBasePoints: null,
 };
 
 function createInitialState() {
-  return { ...INITIAL_STATE, rollContour: DEFAULT_ROLL_CONTOUR.map((point) => ({ ...point })) };
+  return { ...INITIAL_STATE };
 }
 
 let state = createInitialState();
@@ -48,7 +42,6 @@ let renderer;
 let controls;
 let machineRoot;
 let stripRoot;
-let cadRoot;
 let selectedMarker;
 let selectedSlice;
 let stationSprites = [];
@@ -61,9 +54,10 @@ let playbackAccumulator = 0;
 let lastFrame = 0;
 let toastTimer;
 let modelRebuildTimer;
-let occtPromise;
-let activeCadFile = null;
-let activeContourDrag = -1;
+let activeCustomProfileDrag = -1;
+let customProfileDragChanged = false;
+let customProfileEditorView = null;
+let customProfileDragView = null;
 let targetProfileCache = null;
 let baseTargetProfileCache = null;
 let sectionSamplerCache = new Map();
@@ -82,21 +76,22 @@ const dom = {
   stationCountValue: $("stationCountValue"),
   stationPitch: $("stationPitch"),
   profileType: $("profileType"),
+  profileParameterControls: $("presetProfileControls"),
+  customProfilePanel: $("customProfilePanel"),
+  customProfileEditor: $("customProfileEditor"),
+  customProfileSummary: $("customProfileSummary"),
+  resetCustomProfileButton: $("resetCustomProfileButton"),
   profileWidth: $("profileWidth"),
   webWidth: $("webWidth"),
   wallHeight: $("wallHeight"),
   lipWidth: $("lipWidth"),
   bendAngle: $("bendAngle"),
   bendRadius: $("bendRadius"),
-  rollDiameter: $("rollDiameter"),
-  rollGap: $("rollGap"),
   webWidthValue: $("webWidthValue"),
   wallHeightValue: $("wallHeightValue"),
   lipWidthValue: $("lipWidthValue"),
   bendAngleValue: $("bendAngleValue"),
-  rollGapValue: $("rollGapValue"),
   developedWidthValue: $("developedWidthValue"),
-  rollContourEditor: $("rollContourEditor"),
   summaryMaterial: $("summaryMaterial"),
   summaryWidth: $("summaryWidth"),
   summaryThickness: $("summaryThickness"),
@@ -129,12 +124,6 @@ const dom = {
   stationList: $("stationList"),
   stationListCount: $("stationListCount"),
   footerStage: $("footerStage"),
-  sourceStatus: $("cadFileStatus"),
-  cadInput: $("cadInput"),
-  uploadButton: $("uploadButton"),
-  cadSceneTag: $("cadSceneTag"),
-  cadSceneLabel: $("cadSceneLabel"),
-  cadDetailsCard: $("cadDetailsCard"),
   sceneLoading: $("sceneLoading"),
   sceneError: $("sceneError"),
   sceneWrap: $("sceneWrap"),
@@ -166,33 +155,34 @@ function padded(value) {
   return String(value).padStart(2, "0");
 }
 
-function rollContourRadiusAt(axisPosition) {
-  const points = state.rollContour;
-  const x = clamp(axisPosition, -1, 1);
-  for (let index = 1; index < points.length; index += 1) {
-    if (x <= points[index].x) {
-      const left = points[index - 1];
-      const right = points[index];
-      const span = right.x - left.x || 1;
-      return THREE.MathUtils.lerp(left.r, right.r, (x - left.x) / span);
-    }
-  }
-  return points[points.length - 1]?.r ?? 0.8;
+function customProfileBounds(points = state.customProfilePoints) {
+  if (!points?.length) return null;
+  return points.reduce((bounds, point) => ({
+    minX: Math.min(bounds.minX, point.x),
+    maxX: Math.max(bounds.maxX, point.x),
+    minY: Math.min(bounds.minY, point.y),
+    maxY: Math.max(bounds.maxY, point.y),
+  }), { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity });
+}
+
+function profileWidthMm() {
+  const bounds = state.profileType === "custom" ? customProfileBounds() : null;
+  return bounds ? bounds.maxX - bounds.minX : state.profileWidth;
+}
+
+function profileHalfWidthMm() {
+  const bounds = state.profileType === "custom" ? customProfileBounds() : null;
+  return bounds ? Math.max(Math.abs(bounds.minX), Math.abs(bounds.maxX)) : state.profileWidth / 2;
 }
 
 function rollFaceHalfWidth() {
-  const blankHalfWidth = Math.max(state.stripWidth, state.profileWidth) * WORLD_SCALE / 2;
+  const blankHalfWidth = Math.max(state.stripWidth / 2, profileHalfWidthMm()) * WORLD_SCALE;
   // Keep a visible working-face overhang beyond the widest incoming or formed edge.
   return Math.max(0.69, blankHalfWidth + 0.14);
 }
 
 function effectiveBendAngle() {
-  if (state.mode !== "rolls") return state.bendAngle;
-  const halfWidth = rollFaceHalfWidth();
-  const wallPosition = (state.webWidth / 2 + state.wallHeight * 0.58) * WORLD_SCALE / halfWidth;
-  const grooveRadius = (rollContourRadiusAt(wallPosition) + rollContourRadiusAt(-wallPosition)) / 2;
-  const contourFactor = clamp(1 + (1 - grooveRadius) * 0.55, 0.68, 1.25);
-  return clamp(state.bendAngle * contourFactor, 15, 90);
+  return clamp(state.bendAngle, 15, 90);
 }
 
 function ease(value) {
@@ -429,6 +419,13 @@ function appendRolledEdge(points) {
 function targetProfilePoints(includeStiffeners = true) {
   const cached = includeStiffeners ? targetProfileCache : baseTargetProfileCache;
   if (cached) return cached;
+  if (state.profileType === "custom") {
+    const points = state.customProfilePoints;
+    if (!points || points.length < 4) throw new Error("Укажите не менее четырёх точек пользовательского сечения.");
+    targetProfileCache = points;
+    baseTargetProfileCache = points;
+    return points;
+  }
   const roundedHalf = roundPolyline(buildRightProfileHalf(includeStiffeners), state.bendRadius);
   const right = appendRolledEdge(roundedHalf);
   const left = right.map((point) => ({
@@ -439,6 +436,43 @@ function targetProfilePoints(includeStiffeners = true) {
   if (includeStiffeners) targetProfileCache = points;
   else baseTargetProfileCache = points;
   return points;
+}
+
+function simplifyPolyline(points, tolerance = 0.4) {
+  if (points.length <= 4) return points.map((point) => ({ ...point }));
+  const toleranceSquared = tolerance * tolerance;
+  const kept = new Set([0, points.length - 1]);
+  const visit = (startIndex, endIndex) => {
+    const start = points[startIndex];
+    const end = points[endIndex];
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const lengthSquared = dx * dx + dy * dy;
+    let farthestIndex = -1;
+    let farthestDistance = toleranceSquared;
+    for (let index = startIndex + 1; index < endIndex; index += 1) {
+      const point = points[index];
+      const projection = lengthSquared > 1e-9
+        ? clamp(((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared, 0, 1)
+        : 0;
+      const nearestX = start.x + dx * projection;
+      const nearestY = start.y + dy * projection;
+      const distance = (point.x - nearestX) ** 2 + (point.y - nearestY) ** 2;
+      if (distance > farthestDistance) {
+        farthestDistance = distance;
+        farthestIndex = index;
+      }
+    }
+    if (farthestIndex >= 0) {
+      kept.add(farthestIndex);
+      visit(startIndex, farthestIndex);
+      visit(farthestIndex, endIndex);
+    }
+  };
+  visit(0, points.length - 1);
+  const simplified = [...kept].sort((a, b) => a - b).map((index) => ({ ...points[index] }));
+  if (simplified.length >= 4) return simplified;
+  return Array.from({ length: 4 }, (_, index) => ({ ...points[Math.round(index * (points.length - 1) / 3)] }));
 }
 
 function developedWidth() {
@@ -595,14 +629,10 @@ function stationRollContour(stageProgress, upper, rollRadius, halfWidth, sampleC
 
   for (let index = 0; index <= sampleCount; index += 1) {
     const axial = -halfWidth + (2 * halfWidth * index) / sampleCount;
-    const handContour = rollContourRadiusAt(axial / halfWidth);
-    const manualCorrection = clamp((handContour - 1) * rollRadius * 0.65, -rollRadius * 0.25, rollRadius * 0.18);
     const envelope = sectionHeightEnvelopeAtX(section, axial / WORLD_SCALE);
     const upperOffset = clamp(envelope.maxY * WORLD_SCALE, -maximumOffset, maximumOffset);
     const lowerOffset = clamp(envelope.minY * WORLD_SCALE, -maximumOffset, maximumOffset);
-    const radius = upper
-      ? rollRadius - upperOffset + manualCorrection
-      : rollRadius + lowerOffset - manualCorrection;
+    const radius = upper ? rollRadius - upperOffset : rollRadius + lowerOffset;
     contour.push({ axial, radius: clamp(radius, minimumRadius, maximumRadius) });
   }
   return contour;
@@ -674,15 +704,12 @@ function updateAllUI() {
   dom.lipWidth.value = state.lipWidth;
   dom.bendAngle.value = state.bendAngle;
   if (document.activeElement !== dom.bendRadius) dom.bendRadius.value = state.bendRadius;
-  if (document.activeElement !== dom.rollDiameter) dom.rollDiameter.value = state.rollDiameter;
-  dom.rollGap.value = state.rollGap;
   dom.webWidthValue.textContent = state.webWidth;
   dom.wallHeightValue.textContent = state.wallHeight;
   dom.lipWidthValue.textContent = state.lipWidth;
   dom.bendAngleValue.textContent = state.bendAngle;
-  dom.rollGapValue.textContent = fmt(state.rollGap, 2);
   dom.developedWidthValue.textContent = round(developedWidth(), 0);
-  drawContourEditor();
+  drawCustomProfileEditor();
   dom.summaryMaterial.textContent = materialLabels[state.material] || materialLabels.custom;
   dom.summaryWidth.textContent = state.stripWidth;
   dom.summaryThickness.textContent = fmt(state.thickness, 2);
@@ -695,63 +722,235 @@ function updateAllUI() {
     r: ["Ширина арочной части", "Высота купола"],
     c: ["Ширина основания", "Высота борта"],
     z: ["Ширина полки", "Высота борта"],
+    custom: ["Ширина сечения", "Высота сечения"],
   }[state.profileType];
-  dom.geometryTitle.textContent = state.mode === "rolls" ? "Параметры рабочего контура" : `${PROFILE_NAMES[state.profileType]} · целевой профиль`;
-  $("webWidthLabel").textContent = state.mode === "rolls" ? "Рабочая ширина ручья" : profileDimensionLabels[0];
-  $("wallHeightLabel").textContent = state.mode === "rolls" ? "Высота зоны формования" : profileDimensionLabels[1];
-  $("lipWidthLabel").textContent = "Длина завальцовки";
-  $("bendAngleLabel").textContent = state.mode === "rolls" ? "Угол рабочего контура" : "Угол боковой стенки";
-  dom.modeDescription.textContent = state.mode === "rolls"
-    ? "Контур каждой пары формируется по проходу: сначала кромки завальцовываются внутрь, затем поднимается основное сечение."
-    : `Для ${PROFILE_NAMES[state.profileType]} сначала задаётся завальцовка кромок внутрь, затем профиль формируется по клетям и калибруется на выходе.`;
-  $("viewSubtitle").textContent = state.mode === "rolls"
-    ? "Подгиб кромок внутрь → постепенное формирование выбранного сечения"
-    : "Сначала завальцовка кромок · затем формирование профиля";
-
-  document.querySelectorAll(".mode-tab").forEach((button) => {
-    const active = button.dataset.mode === state.mode;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-selected", String(active));
-  });
-  document.querySelectorAll(".source-tab").forEach((button) => {
-    const active = button.dataset.source === state.source;
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-selected", String(active));
-  });
-  $("parametricPanel").classList.toggle("is-hidden", state.source !== "parametric");
-  $("cadPanel").classList.toggle("is-hidden", state.source !== "cad");
+  const isCustomProfile = state.profileType === "custom";
+  dom.profileParameterControls.classList.toggle("is-hidden", isCustomProfile);
+  dom.customProfilePanel.classList.toggle("is-hidden", !isCustomProfile);
+  dom.geometryTitle.textContent = isCustomProfile
+    ? "Свой профиль · поперечное сечение"
+    : `${PROFILE_NAMES[state.profileType]} · целевой профиль`;
+  $("webWidthLabel").textContent = profileDimensionLabels[0];
+  $("wallHeightLabel").textContent = profileDimensionLabels[1];
+  $("lipWidthLabel").textContent = "Длина загнутой кромки";
+  $("bendAngleLabel").textContent = "Угол боковой стенки";
+  dom.modeDescription.textContent = isCustomProfile
+    ? "Свой профиль начинается как копия выбранного шаблона. Перетаскивайте узлы — сечение и связанные рабочие поверхности обновляются в 3D."
+    : `Задайте целевое сечение ${PROFILE_NAMES[state.profileType]}. Рабочие поверхности вальцов для каждой клети обновляются автоматически.`;
+  $("viewSubtitle").textContent = isCustomProfile
+    ? "Своё поперечное сечение → автоматически построенные валки"
+    : "Профиль полосы → автоматически построенные валки";
 
   const developedWarning = Math.abs(developedWidth() - state.stripWidth) > 2;
   const developedCard = document.querySelector(".developed-width");
   developedCard.classList.toggle("is-warning", developedWarning);
   if (developedWarning) {
-    developedCard.title = `Развёртка профиля отличается от ширины полосы на ${round(Math.abs(developedWidth() - state.stripWidth), 1)} мм. Проверьте размеры.`;
+    developedCard.title = `Оценка ширины плоской заготовки отличается от заданной ширины полосы на ${round(Math.abs(developedWidth() - state.stripWidth), 1)} мм. Проверьте размеры.`;
   } else {
-    developedCard.title = "Упрощённая геометрическая оценка без учёта припусков на гибку.";
+    developedCard.title = "Приблизительная ширина плоской заготовки по длине поперечного контура; без припусков на гибку.";
   }
 
-  [dom.thicknessRange, dom.stationRange, dom.webWidth, dom.wallHeight, dom.lipWidth, dom.bendAngle, dom.rollGap, dom.stageRange].forEach(updateRangeFill);
+  [dom.thicknessRange, dom.stationRange, dom.webWidth, dom.wallHeight, dom.lipWidth, dom.bendAngle, dom.stageRange].forEach(updateRangeFill);
   renderStationList();
   updateStageUI();
   drawSectionPreview();
 }
 
-function contourEditorPoint(point) {
+function drawCustomProfileEditor() {
+  const editor = dom.customProfileEditor;
+  const points = state.customProfilePoints;
+  if (!editor) return;
+  if (state.profileType !== "custom" || !points?.length) {
+    editor.innerHTML = "";
+    customProfileEditorView = null;
+    customProfileDragView = null;
+    return;
+  }
+
+  const bounds = customProfileBounds(points);
+  const spanX = Math.max(8, bounds.maxX - bounds.minX);
+  const spanY = Math.max(8, bounds.maxY - bounds.minY);
+  const plot = { left: 22, right: 258, top: 16, bottom: 148 };
+  const paddingX = Math.max(5, spanX * 0.1);
+  const paddingY = Math.max(4, spanY * 0.16);
+  const fittedView = {
+    minX: bounds.minX - paddingX,
+    maxX: bounds.maxX + paddingX,
+    minY: bounds.minY - paddingY,
+    maxY: bounds.maxY + paddingY,
+    plot,
+  };
+  const view = activeCustomProfileDrag >= 0 && customProfileDragView
+    ? customProfileDragView
+    : fittedView;
+  customProfileEditorView = view;
+  const project = (point) => ({
+    x: plot.left + (point.x - view.minX) / (view.maxX - view.minX) * (plot.right - plot.left),
+    y: plot.bottom - (point.y - view.minY) / (view.maxY - view.minY) * (plot.bottom - plot.top),
+  });
+  const horizontalGrid = Array.from({ length: 5 }, (_, index) => {
+    const y = plot.top + index * (plot.bottom - plot.top) / 4;
+    return `<line class="custom-profile-grid" x1="${plot.left}" y1="${y.toFixed(2)}" x2="${plot.right}" y2="${y.toFixed(2)}" />`;
+  }).join("");
+  const verticalGrid = Array.from({ length: 7 }, (_, index) => {
+    const x = plot.left + index * (plot.right - plot.left) / 6;
+    return `<line class="custom-profile-grid" x1="${x.toFixed(2)}" y1="${plot.top}" x2="${x.toFixed(2)}" y2="${plot.bottom}" />`;
+  }).join("");
+  const zeroY = 0 >= view.minY && 0 <= view.maxY ? project({ x: 0, y: 0 }).y : plot.bottom;
+  const zeroX = 0 >= view.minX && 0 <= view.maxX ? project({ x: 0, y: 0 }).x : plot.left;
+  const screenPoints = points.map(project);
+  const path = screenPoints.map((point, index) => `${index ? "L" : "M"}${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(" ");
+  const nodes = screenPoints.map((point, index) => {
+    const isDragging = activeCustomProfileDrag === index;
+    const x = point.x.toFixed(2);
+    const y = point.y.toFixed(2);
+    return `<g class="custom-profile-node-group ${isDragging ? "is-dragging" : ""}" data-profile-index="${index}"><circle class="custom-profile-node-hit" cx="${x}" cy="${y}" r="8.5" /><circle class="custom-profile-node ${isDragging ? "is-dragging" : ""}" cx="${x}" cy="${y}" r="3.4" pointer-events="none" /></g>`;
+  }).join("");
+  editor.innerHTML = `${horizontalGrid}${verticalGrid}<line class="custom-profile-axis" x1="${plot.left}" y1="${zeroY.toFixed(2)}" x2="${plot.right}" y2="${zeroY.toFixed(2)}" /><line class="custom-profile-axis" x1="${zeroX.toFixed(2)}" y1="${plot.top}" x2="${zeroX.toFixed(2)}" y2="${plot.bottom}" /><path class="custom-profile-line" d="${path}" />${nodes}`;
+  dom.customProfileSummary.textContent = `${fmt(bounds.maxX - bounds.minX, 1)} × ${fmt(bounds.maxY - bounds.minY, 1)} мм · ${points.length} точек`;
+}
+
+function customProfileSvgCoordinates(event) {
+  const editor = dom.customProfileEditor;
+  const rect = editor?.getBoundingClientRect();
+  if (!rect?.width || !rect.height) return null;
+  const scale = Math.min(rect.width / 280, rect.height / 170);
+  const offsetX = (rect.width - 280 * scale) / 2;
+  const offsetY = (rect.height - 170 * scale) / 2;
   return {
-    x: 10 + ((point.x + 1) / 2) * 220,
-    y: 71 - ((point.r - 0.25) / 0.95) * 55,
+    x: (event.clientX - rect.left - offsetX) / scale,
+    y: (event.clientY - rect.top - offsetY) / scale,
   };
 }
 
-function drawContourEditor() {
-  if (!dom.rollContourEditor) return;
-  const points = state.rollContour.map(contourEditorPoint);
-  const path = points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(" ");
-  const area = `${path} L${points[points.length - 1].x.toFixed(2)} 72 L${points[0].x.toFixed(2)} 72 Z`;
-  const horizontalGrid = [20, 37, 54, 71].map((y) => `<line class="contour-grid" x1="10" y1="${y}" x2="230" y2="${y}" />`).join("");
-  const verticalGrid = [65, 120, 175].map((x) => `<line class="contour-grid" x1="${x}" y1="11" x2="${x}" y2="72" />`).join("");
-  const nodes = points.map((point, index) => `<circle class="contour-node ${activeContourDrag === index ? "is-dragging" : ""}" data-contour-index="${index}" cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="3.1" />`).join("");
-  dom.rollContourEditor.innerHTML = `${horizontalGrid}${verticalGrid}<line class="contour-base" x1="10" y1="72" x2="230" y2="72" /><path class="contour-area" d="${area}" /><path class="contour-line" d="${path}" />${nodes}`;
+function customProfilePointFromPointer(event) {
+  const view = customProfileEditorView;
+  const coordinates = customProfileSvgCoordinates(event);
+  if (!coordinates || !view) return null;
+  const { plot } = view;
+  return {
+    x: view.minX + (coordinates.x - plot.left) / (plot.right - plot.left) * (view.maxX - view.minX),
+    y: view.maxY - (coordinates.y - plot.top) / (plot.bottom - plot.top) * (view.maxY - view.minY),
+  };
+}
+
+function customProfileScreenPoint(point) {
+  const view = customProfileEditorView;
+  if (!view) return null;
+  const { plot } = view;
+  return {
+    x: plot.left + (point.x - view.minX) / (view.maxX - view.minX) * (plot.right - plot.left),
+    y: plot.bottom - (point.y - view.minY) / (view.maxY - view.minY) * (plot.bottom - plot.top),
+  };
+}
+
+function nearestCustomProfileNode(click) {
+  const points = state.customProfilePoints || [];
+  let nearest = { index: -1, distance: Infinity };
+  points.forEach((point, index) => {
+    const screen = customProfileScreenPoint(point);
+    if (!screen) return;
+    const distance = Math.hypot(click.x - screen.x, click.y - screen.y);
+    if (distance < nearest.distance) nearest = { index, distance };
+  });
+  return nearest;
+}
+
+function bindCustomProfileEditor() {
+  const editor = dom.customProfileEditor;
+  if (!editor) return;
+  editor.addEventListener("pointerdown", (event) => {
+    const click = customProfileSvgCoordinates(event);
+    if (!click) return;
+    const nearest = nearestCustomProfileNode(click);
+    if (nearest.index < 0 || nearest.distance > 12) return;
+    event.preventDefault();
+    activeCustomProfileDrag = nearest.index;
+    customProfileDragChanged = false;
+    customProfileDragView = customProfileEditorView
+      ? { ...customProfileEditorView, plot: { ...customProfileEditorView.plot } }
+      : null;
+    try { editor.setPointerCapture(event.pointerId); } catch { /* Pointer capture may be unavailable in embedded viewers. */ }
+    drawCustomProfileEditor();
+  });
+  editor.addEventListener("pointermove", (event) => {
+    if (activeCustomProfileDrag < 0 || state.profileType !== "custom") return;
+    const point = customProfilePointFromPointer(event);
+    const target = state.customProfilePoints[activeCustomProfileDrag];
+    if (!point || !target) return;
+    const nextX = clamp(point.x, -350, 350);
+    const nextY = clamp(point.y, -250, 250);
+    if (Math.abs(nextX - target.x) < 0.01 && Math.abs(nextY - target.y) < 0.01) return;
+    target.x = nextX;
+    target.y = nextY;
+    customProfileDragChanged = true;
+    updateAllUI();
+    scheduleModelRebuild();
+  });
+  const endDrag = () => {
+    if (activeCustomProfileDrag < 0) return;
+    const changed = customProfileDragChanged;
+    activeCustomProfileDrag = -1;
+    customProfileDragChanged = false;
+    customProfileDragView = null;
+    drawCustomProfileEditor();
+    if (changed) {
+      scheduleModelRebuild();
+      const bounds = customProfileBounds();
+      showToast(`3D-профиль обновлён: ${fmt(bounds.maxX - bounds.minX, 1)} × ${fmt(bounds.maxY - bounds.minY, 1)} мм.`);
+    }
+  };
+  editor.addEventListener("pointerup", endDrag);
+  editor.addEventListener("pointercancel", endDrag);
+  editor.addEventListener("lostpointercapture", endDrag);
+  editor.addEventListener("dblclick", (event) => {
+    if (state.profileType !== "custom") return;
+    event.preventDefault();
+    const points = state.customProfilePoints;
+    const click = customProfileSvgCoordinates(event);
+    const point = customProfilePointFromPointer(event);
+    if (!click || !point) return;
+    const nearestNode = nearestCustomProfileNode(click);
+    if (nearestNode.distance <= 10) {
+      const index = nearestNode.index;
+      if (index === 0 || index === points.length - 1) {
+        showToast("Крайние точки задают концы сечения; перетащите их, чтобы изменить форму.");
+        return;
+      }
+      if (points.length <= 4) {
+        showToast("Для сечения нужно оставить не менее четырёх точек.");
+        return;
+      }
+      points.splice(index, 1);
+      updateAfterGeometryChange();
+      showToast("Узел удалён; 3D-сечение и оснастка обновлены.");
+      return;
+    }
+    let nearest = { distance: Infinity, index: -1 };
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const a = customProfileScreenPoint(points[index]);
+      const b = customProfileScreenPoint(points[index + 1]);
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const span = dx * dx + dy * dy || 1;
+      const t = clamp(((click.x - a.x) * dx + (click.y - a.y) * dy) / span, 0, 1);
+      const distance = Math.hypot(click.x - (a.x + dx * t), click.y - (a.y + dy * t));
+      if (distance < nearest.distance) nearest = { distance, index };
+    }
+    if (nearest.index < 0 || nearest.distance > 18) {
+      showToast("Дважды щёлкните рядом с линией сечения, чтобы добавить точку.");
+      return;
+    }
+    points.splice(nearest.index + 1, 0, { x: point.x, y: point.y });
+    updateAfterGeometryChange();
+    showToast("Узел добавлен; 3D-сечение и оснастка обновлены.");
+  });
+  dom.resetCustomProfileButton.addEventListener("click", () => {
+    if (!state.customProfileBasePoints?.length) return;
+    state.customProfilePoints = state.customProfileBasePoints.map((point) => ({ ...point }));
+    updateAfterGeometryChange();
+    showToast("Контур восстановлен до исходного шаблона.");
+  });
 }
 
 function stationAngleLabel(stage) {
@@ -759,6 +958,7 @@ function stationAngleLabel(stage) {
   const role = stationRole(stage);
   const phases = formingProgressAt(currentProgress(stage));
   if (role.key === "edge") return `${Math.round(180 * phases.edge)}°`;
+  if (state.profileType === "custom") return `${Math.round(100 * phases.profile)}%`;
   return `${Math.round(effectiveBendAngle() * phases.profile)}°`;
 }
 
@@ -798,10 +998,15 @@ function updateStageUI() {
   const role = stationRole(stage);
   const previousPhases = formingProgressAt(currentProgress(Math.max(0, stage - 1)));
   const profileAngle = effectiveBendAngle();
-  const angle = role.key === "edge" ? 180 * phases.edge : profileAngle * phases.profile;
+  const customProgressMetric = state.profileType === "custom" && role.key !== "edge";
+  const angle = role.key === "edge"
+    ? 180 * phases.edge
+    : customProgressMetric ? 100 * phases.profile : profileAngle * phases.profile;
   const delta = role.key === "edge"
     ? 180 * Math.max(0, phases.edge - previousPhases.edge)
-    : profileAngle * Math.max(0, phases.profile - previousPhases.profile);
+    : customProgressMetric
+      ? 100 * Math.max(0, phases.profile - previousPhases.profile)
+      : profileAngle * Math.max(0, phases.profile - previousPhases.profile);
   const profile = crossSection(progress);
   const minY = Math.min(...profile.map((point) => point.y));
   const maxY = Math.max(...profile.map((point) => point.y));
@@ -819,16 +1024,24 @@ function updateStageUI() {
   dom.inspectorStageTitle.title = role.detail;
   dom.stageRoleDescription.textContent = role.detail;
   dom.stageChip.textContent = `${padded(stage)} / ${padded(count)}`;
-  dom.metricAngleLabel.textContent = role.key === "edge" ? "УГОЛ ЗАВАЛЬЦОВКИ" : "УГОЛ ПРОФИЛЯ";
+  dom.metricAngleLabel.textContent = role.key === "edge"
+    ? "УГОЛ ЗАВАЛЬЦОВКИ"
+    : customProgressMetric ? "ПРОГРЕСС СЕЧЕНИЯ" : "УГОЛ ПРОФИЛЯ";
   dom.metricAngle.textContent = String(Math.round(angle));
+  dom.metricAngle.nextElementSibling.textContent = customProgressMetric ? "%" : "°";
   dom.metricAngleDelta.textContent = stage === 0
     ? "плоское исходное состояние"
-    : role.key === "finish"
-      ? "финишное ребро и калибровка"
-      : integratedFinish
-        ? `+${Math.round(delta)}° · финальная доводка`
-        : `+${Math.round(delta)}° за проход`;
-  dom.metricRadius.textContent = fmt(state.bendRadius, 1);
+    : customProgressMetric
+      ? integratedFinish ? "готовое сечение после калибровки" : `+${Math.round(delta)}% за проход`
+      : role.key === "finish"
+        ? "финишное ребро и калибровка"
+        : integratedFinish
+          ? `+${Math.round(delta)}° · финальная доводка`
+          : `+${Math.round(delta)}° за проход`;
+  const customRadius = state.profileType === "custom";
+  $("metricRadiusLabel").textContent = customRadius ? "РАДИУС ПО УЗЛАМ" : "РАДИУС ГИБА";
+  dom.metricRadius.textContent = customRadius ? "—" : fmt(state.bendRadius, 1);
+  $("metricRadiusNote").textContent = customRadius ? "нет единого радиуса" : "внутренний · задано";
   dom.metricDeveloped.textContent = String(round(developedWidth(), 0));
   dom.metricHeight.textContent = String(round(height, 1));
   dom.footerStage.textContent = padded(stage);
@@ -853,10 +1066,12 @@ function drawSectionPreview() {
   const minY = Math.min(...points.map((point) => point.y));
   const maxY = Math.max(...points.map((point) => point.y));
   const width = Math.max(1, maxX - minX);
-  const height = Math.max(1, maxY - minY);
-  const scale = Math.min(224 / width, 99 / height);
+  const verticalMin = Math.min(0, minY);
+  const verticalMax = Math.max(0, maxY);
+  const height = Math.max(1, verticalMax - verticalMin);
+  const scale = Math.min(224 / width, 116 / height);
   const centerX = (minX + maxX) / 2;
-  const baseline = 125;
+  const baseline = 145 + verticalMin * scale;
   const project = (point) => ({
     x: 140 + (point.x - centerX) * scale,
     y: baseline - point.y * scale,
@@ -866,7 +1081,9 @@ function drawSectionPreview() {
   const fillPath = `${path} L${screenPoints[screenPoints.length - 1].x.toFixed(2)} ${baseline} L${screenPoints[0].x.toFixed(2)} ${baseline} Z`;
   const phases = formingProgressAt(progress);
   const role = stationRole(state.selectedStage);
-  const angle = Math.round(role.key === "edge" ? 180 * phases.edge : effectiveBendAngle() * phases.profile);
+  const customProgressMetric = state.profileType === "custom" && role.key !== "edge";
+  const angle = Math.round(role.key === "edge" ? 180 * phases.edge : customProgressMetric ? 100 * phases.profile : effectiveBendAngle() * phases.profile);
+  const angleUnit = customProgressMetric ? "%" : "°";
   const webLeft = project({ x: -state.webWidth / 2, y: 0 });
   const webRight = project({ x: state.webWidth / 2, y: 0 });
   const midWeb = (webLeft.x + webRight.x) / 2;
@@ -883,7 +1100,7 @@ function drawSectionPreview() {
     <circle cx="${screenPoints[0].x.toFixed(2)}" cy="${screenPoints[0].y.toFixed(2)}" r="2.1" fill="#d17a60" />
     <circle cx="${screenPoints[screenPoints.length - 1].x.toFixed(2)}" cy="${screenPoints[screenPoints.length - 1].y.toFixed(2)}" r="2.1" fill="#d17a60" />
     <text x="20" y="20" fill="#a3afb5" font-family="DM Mono, monospace" font-size="7">${PROFILE_NAMES[state.profileType]}</text>
-    <text x="258" y="20" text-anchor="end" fill="#54858b" font-family="DM Mono, monospace" font-size="8">${angle}°</text>
+    <text x="258" y="20" text-anchor="end" fill="#54858b" font-family="DM Mono, monospace" font-size="8">${angle}${angleUnit}</text>
   `;
 }
 
@@ -891,7 +1108,7 @@ function drawRollPairPreview() {
   if (!dom.rollPairPreview) return;
   const stage = state.selectedStage;
   const progress = currentProgress(stage);
-  const rollRadius = clamp(state.rollDiameter * WORLD_SCALE / 2, 0.12, 0.85);
+  const rollRadius = clamp(ROLL_DIAMETER_MM * WORLD_SCALE / 2, 0.12, 0.85);
   const halfWidth = rollFaceHalfWidth();
   const upper = stationRollContour(progress, true, rollRadius, halfWidth);
   const lower = stationRollContour(progress, false, rollRadius, halfWidth);
@@ -977,24 +1194,6 @@ function makeTextSprite(text, color = "#4c7181", background = "rgba(255,255,255,
   sprite.scale.set(0.38, 0.15, 1);
   sprite.renderOrder = 10;
   return sprite;
-}
-
-function clearObjectGroup(group) {
-  if (!group) return;
-  while (group.children.length) {
-    const child = group.children[0];
-    group.remove(child);
-    child.traverse?.((node) => {
-      if (node.geometry) node.geometry.dispose();
-      if (node.material) {
-        const materials = Array.isArray(node.material) ? node.material : [node.material];
-        materials.forEach((material) => {
-          material.map?.dispose();
-          material.dispose();
-        });
-      }
-    });
-  }
 }
 
 function makeRoll(stageProgress, upper, rollRadius, halfWidth) {
@@ -1138,9 +1337,9 @@ function addBearing(group, x, y, z, size, darkMaterial, brightMaterial) {
 
 function addMachineFrame() {
   const lineLength = sceneLineLength();
-  const rollRadius = clamp(state.rollDiameter * WORLD_SCALE / 2, 0.12, 0.85);
+  const rollRadius = clamp(ROLL_DIAMETER_MM * WORLD_SCALE / 2, 0.12, 0.85);
   const stripPlaneY = 0.7 + rollRadius;
-  const gap = state.rollGap * WORLD_SCALE;
+  const gap = ROLL_GAP_MM * WORLD_SCALE;
   const lowerY = stripPlaneY - rollRadius - gap / 2;
   const upperY = stripPlaneY + rollRadius + gap / 2;
   const supportTop = upperY + rollRadius + 0.2;
@@ -1329,8 +1528,7 @@ function initScene() {
 
     machineRoot = new THREE.Group();
     stripRoot = new THREE.Group();
-    cadRoot = new THREE.Group();
-    scene.add(machineRoot, stripRoot, cadRoot);
+    scene.add(machineRoot, stripRoot);
 
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -1395,11 +1593,8 @@ function fitCamera() {
 
 function rebuildModel(fit = false) {
   if (!scene) return;
-  const oldCad = cadRoot?.children?.length ? cadRoot.children[0] : null;
   buildSceneModel();
-  if (oldCad && cadRoot) cadRoot.add(oldCad);
   updateSelectedSceneStage();
-  if (activeCadFile) dom.cadSceneTag.classList.remove("is-hidden");
   if (fit) fitCamera();
 }
 
@@ -1422,92 +1617,8 @@ function togglePlayback() {
   if (isPlaying && state.selectedStage >= state.stations) setStage(0);
 }
 
-function contourPointFromPointer(event) {
-  const rect = dom.rollContourEditor.getBoundingClientRect();
-  if (!rect.width || !rect.height) return null;
-  const px = ((event.clientX - rect.left) / rect.width) * 240;
-  const py = ((event.clientY - rect.top) / rect.height) * 84;
-  return {
-    x: clamp(((px - 10) / 220) * 2 - 1, -1, 1),
-    r: clamp(0.25 + ((71 - py) / 55) * 0.95, 0.25, 1.2),
-  };
-}
-
-function bindContourEditor() {
-  const editor = dom.rollContourEditor;
-  editor.addEventListener("pointerdown", (event) => {
-    const node = event.target.closest?.("[data-contour-index]");
-    if (!node) return;
-    event.preventDefault();
-    activeContourDrag = Number(node.dataset.contourIndex);
-    try { editor.setPointerCapture(event.pointerId); } catch { /* Pointer capture may be unavailable in embedded viewers. */ }
-    drawContourEditor();
-  });
-  editor.addEventListener("pointermove", (event) => {
-    if (activeContourDrag < 0) return;
-    const next = contourPointFromPointer(event);
-    if (!next) return;
-    const index = activeContourDrag;
-    const point = state.rollContour[index];
-    if (index > 0 && index < state.rollContour.length - 1) {
-      point.x = clamp(next.x, state.rollContour[index - 1].x + 0.025, state.rollContour[index + 1].x - 0.025);
-    }
-    point.r = next.r;
-    updateAllUI();
-    scheduleModelRebuild();
-  });
-  const endDrag = () => {
-    if (activeContourDrag < 0) return;
-    activeContourDrag = -1;
-    drawContourEditor();
-    scheduleModelRebuild();
-  };
-  editor.addEventListener("pointerup", endDrag);
-  editor.addEventListener("pointercancel", endDrag);
-  editor.addEventListener("dblclick", (event) => {
-    event.preventDefault();
-    const node = event.target.closest?.("[data-contour-index]");
-    if (node) {
-      const index = Number(node.dataset.contourIndex);
-      if (index === 0 || index === state.rollContour.length - 1) {
-        showToast("Крайние точки фиксируют ширину осевого контура.");
-        return;
-      }
-      state.rollContour.splice(index, 1);
-      updateAllUI();
-      scheduleModelRebuild();
-      return;
-    }
-    const next = contourPointFromPointer(event);
-    if (!next || next.x <= -0.96 || next.x >= 0.96) return;
-    const closePoint = state.rollContour.some((point) => Math.abs(point.x - next.x) < 0.035);
-    if (closePoint) {
-      showToast("Чтобы добавить точку, выберите свободный участок контура.");
-      return;
-    }
-    state.rollContour.push(next);
-    state.rollContour.sort((a, b) => a.x - b.x);
-    updateAllUI();
-    scheduleModelRebuild();
-  });
-  $("resetContourButton").addEventListener("click", () => {
-    state.rollContour = DEFAULT_ROLL_CONTOUR.map((point) => ({ ...point }));
-    updateAllUI();
-    scheduleModelRebuild();
-    showToast("Контур вальца восстановлен.");
-  });
-}
-
 function bindEvents() {
-  bindContourEditor();
-  document.querySelectorAll(".mode-tab").forEach((button) => {
-    button.addEventListener("click", () => {
-      state.mode = button.dataset.mode;
-      updateAllUI();
-      rebuildModel();
-      showToast(state.mode === "rolls" ? "Режим: геометрия вальцов → профиль" : "Режим: целевой профиль → схема клетей");
-    });
-  });
+  bindCustomProfileEditor();
 
   dom.materialSelect.addEventListener("change", () => {
     state.material = dom.materialSelect.value;
@@ -1542,8 +1653,15 @@ function bindEvents() {
     rebuildModel(true);
   });
   dom.profileType.addEventListener("change", () => {
-    state.profileType = dom.profileType.value;
-    Object.assign(state, PROFILE_PRESETS[state.profileType]);
+    const nextType = dom.profileType.value;
+    if (nextType === "custom" && !state.customProfilePoints?.length) {
+      const seedPoints = simplifyPolyline(targetProfilePoints(false), 0.4);
+      state.customProfilePoints = seedPoints.map((point) => ({ ...point }));
+      state.customProfileBasePoints = seedPoints.map((point) => ({ ...point }));
+    }
+    state.profileType = nextType;
+    if (PROFILE_PRESETS[nextType]) Object.assign(state, PROFILE_PRESETS[nextType]);
+    if (nextType === "custom") state.selectedStage = state.stations;
     updateAfterGeometryChange();
   });
 
@@ -1552,7 +1670,6 @@ function bindEvents() {
     [dom.wallHeight, "wallHeight"],
     [dom.lipWidth, "lipWidth"],
     [dom.bendAngle, "bendAngle"],
-    [dom.rollGap, "rollGap"],
   ];
   rangeBindings.forEach(([input, property]) => {
     input.addEventListener("input", () => {
@@ -1564,7 +1681,6 @@ function bindEvents() {
   const numberBindings = [
     [dom.profileWidth, "profileWidth", 40, 200],
     [dom.bendRadius, "bendRadius", 0.5, 6],
-    [dom.rollDiameter, "rollDiameter", 30, 180],
   ];
   numberBindings.forEach(([input, property, min, max]) => {
     input.addEventListener("input", () => {
@@ -1601,22 +1717,6 @@ function bindEvents() {
     event.currentTarget.setAttribute("aria-label", collapsed ? "Развернуть карту клетей" : "Свернуть карту клетей");
   });
 
-  document.querySelectorAll(".source-tab").forEach((button) => {
-    button.addEventListener("click", () => {
-      state.source = button.dataset.source;
-      updateAllUI();
-      if (state.source === "cad" && !activeCadFile) showToast("Загрузите модель STEP или IGES для осмотра в 3D.");
-    });
-  });
-  dom.uploadButton.addEventListener("click", () => dom.cadInput.click());
-  dom.cadInput.addEventListener("change", async () => {
-    const file = dom.cadInput.files?.[0];
-    if (file) await importCadFile(file);
-    dom.cadInput.value = "";
-  });
-  $("removeCadButton").addEventListener("click", removeCadModel);
-  $("cadDetailsRemove").addEventListener("click", removeCadModel);
-
   $("exportButton").addEventListener("click", exportProject);
   $("downloadSvgButton").addEventListener("click", downloadSectionSvg);
   dom.downloadRollDxfButton.addEventListener("click", downloadRollProfilesDxf);
@@ -1625,131 +1725,8 @@ function bindEvents() {
   $("infoDialog").querySelector("form").addEventListener("submit", () => $("infoDialog").close());
 }
 
-function initOcct() {
-  if (!occtPromise) {
-    occtPromise = import("occt-import-js").then((module) => {
-      const factory = module.default || module;
-      return factory({
-        locateFile: (path) => path.endsWith(".wasm") ? occtWasmUrl : path,
-        print: () => {},
-        printErr: (message) => console.warn("CAD importer:", message),
-      });
-    });
-  }
-  return occtPromise;
-}
-
-function addCadMeshes(result) {
-  const cadContent = new THREE.Group();
-  let meshCount = 0;
-  for (const meshData of result.meshes || []) {
-    const position = meshData.attributes?.position?.array;
-    if (!position?.length) continue;
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
-    if (meshData.attributes?.normal?.array?.length) {
-      geometry.setAttribute("normal", new THREE.Float32BufferAttribute(meshData.attributes.normal.array, 3));
-    } else {
-      geometry.computeVertexNormals();
-    }
-    if (meshData.index?.array?.length) geometry.setIndex(meshData.index.array);
-    geometry.computeBoundingSphere();
-    const color = meshData.color?.length >= 3
-      ? new THREE.Color(meshData.color[0], meshData.color[1], meshData.color[2])
-      : new THREE.Color("#c99468");
-    const material = new THREE.MeshStandardMaterial({ color, metalness: 0.5, roughness: 0.35, side: THREE.DoubleSide });
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    cadContent.add(mesh);
-    meshCount += 1;
-  }
-  if (!meshCount) throw new Error("В CAD-файле не найдена отображаемая геометрия.");
-
-  cadContent.updateMatrixWorld(true);
-  const bounds = new THREE.Box3().setFromObject(cadContent);
-  const dimensions = bounds.getSize(new THREE.Vector3());
-  const center = bounds.getCenter(new THREE.Vector3());
-  cadContent.position.copy(center).multiplyScalar(-1);
-  const maxDimension = Math.max(dimensions.x, dimensions.y, dimensions.z, 1);
-  const fitScale = Math.min(WORLD_SCALE, 1.55 / maxDimension);
-
-  const modelRoot = new THREE.Group();
-  modelRoot.add(cadContent);
-  modelRoot.scale.setScalar(fitScale);
-  modelRoot.position.set(1.65, 0.82, 0);
-  cadRoot.add(modelRoot);
-  return { meshCount, dimensions, fitScale };
-}
-
-async function importCadFile(file) {
-  const extension = file.name.split(".").pop()?.toLowerCase();
-  if (!new Set(["step", "stp", "iges", "igs"]).has(extension)) {
-    showCadStatus("Поддерживаются STEP/STP и IGES/IGS.", "error");
-    return;
-  }
-  if (file.size > 150 * 1024 * 1024) {
-    showCadStatus("Файл больше ограничения 150 МБ.", "error");
-    return;
-  }
-  showCadStatus(`Импортируем ${file.name}…`, "loading");
-  try {
-    const importer = await initOcct();
-    const content = new Uint8Array(await file.arrayBuffer());
-    const options = {
-      linearUnit: "millimeter",
-      linearDeflectionType: "absolute_value",
-      linearDeflection: 0.12,
-      angularDeflection: 0.35,
-    };
-    const result = extension === "iges" || extension === "igs"
-      ? importer.ReadIgesFile(content, options)
-      : importer.ReadStepFile(content, options);
-    if (!result?.success) throw new Error("CAD-ядро не смогло прочитать модель. Проверьте файл и единицы измерения.");
-    clearObjectGroup(cadRoot);
-    const { meshCount, dimensions } = addCadMeshes(result);
-    activeCadFile = {
-      name: file.name,
-      size: file.size,
-      meshCount,
-      dimensions: [dimensions.x, dimensions.y, dimensions.z],
-    };
-    dom.cadSceneTag.classList.remove("is-hidden");
-    dom.cadSceneLabel.textContent = `CAD · ${file.name.length > 22 ? `${file.name.slice(0, 19)}…` : file.name}`;
-    dom.cadDetailsCard.classList.remove("is-hidden");
-    $("cadDetailsName").textContent = file.name;
-    $("cadDimX").textContent = `${round(dimensions.x, 1)} мм`;
-    $("cadDimY").textContent = `${round(dimensions.y, 1)} мм`;
-    $("cadDimZ").textContent = `${round(dimensions.z, 1)} мм`;
-    showCadStatus(`Загружено: ${meshCount} элементов. Модель показана в сцене.`, "loaded");
-    state.source = "cad";
-    updateAllUI();
-    controls.target.set(0.6, 0.95, 0);
-    controls.update();
-    showToast("CAD-модель импортирована для визуального осмотра.");
-  } catch (error) {
-    console.error("CAD import failed", error);
-    showCadStatus(error.message || "Не удалось импортировать CAD-файл.", "error");
-  }
-}
-
-function showCadStatus(message, type = "normal") {
-  dom.sourceStatus.textContent = message;
-  dom.sourceStatus.classList.toggle("is-loaded", type === "loaded");
-  dom.sourceStatus.classList.toggle("is-error", type === "error");
-}
-
-function removeCadModel() {
-  clearObjectGroup(cadRoot);
-  activeCadFile = null;
-  dom.cadSceneTag.classList.add("is-hidden");
-  dom.cadDetailsCard.classList.add("is-hidden");
-  showCadStatus("Модель можно будет осмотреть в 3D-сцене. Импорт не запускает расчёт деформации.");
-  showToast("CAD-модель убрана из сцены.");
-}
-
 function downloadRollProfilesDxf() {
-  const rollRadius = clamp(state.rollDiameter * WORLD_SCALE / 2, 0.12, 0.85);
+  const rollRadius = clamp(ROLL_DIAMETER_MM * WORLD_SCALE / 2, 0.12, 0.85);
   const halfWidth = rollFaceHalfWidth();
   const profiles = Array.from({ length: state.stations }, (_, index) => {
     const progress = (index + 1) / state.stations;
@@ -1853,8 +1830,7 @@ function exportProject() {
     application: "Rollform Studio",
     version: "0.1.0",
     modelType: "geometric-preview",
-    mode: state.mode,
-    geometrySource: state.source,
+    workflow: "profile-to-rolls",
     workpiece: {
       material: state.material,
       widthMm: state.stripWidth,
@@ -1866,22 +1842,26 @@ function exportProject() {
     },
     profile: {
       type: state.profileType,
-      overallWidthMm: state.profileWidth,
-      webWidthMm: state.webWidth,
-      wallHeightMm: state.wallHeight,
-      lipWidthMm: state.lipWidth,
-      bendAngleInputDegrees: state.bendAngle,
-      previewBendAngleDegrees: round(effectiveBendAngle(), 2),
-      insideRadiusMm: state.bendRadius,
+      overallWidthMm: round(profileWidthMm(), 2),
+      ...(state.profileType === "custom"
+        ? { customSectionPolylineMm: state.customProfilePoints.map((point) => ({ x: round(point.x, 3), y: round(point.y, 3) })) }
+        : {
+            webWidthMm: state.webWidth,
+            wallHeightMm: state.wallHeight,
+            lipWidthMm: state.lipWidth,
+            bendAngleInputDegrees: state.bendAngle,
+            previewBendAngleDegrees: round(effectiveBendAngle(), 2),
+            insideRadiusMm: state.bendRadius,
+          }),
       approximateDevelopedWidthMm: round(developedWidth(), 2),
     },
     rolls: {
-      nominalDiameterMm: state.rollDiameter,
-      gapMm: state.rollGap,
-      axialContourNormalized: state.rollContour.map((point) => ({ x: round(point.x, 3), radiusFactor: round(point.r, 3) })),
+      derivedFrom: "workpiece-profile",
+      nominalDiameterMm: ROLL_DIAMETER_MM,
+      gapMm: ROLL_GAP_MM,
       approximateStationProfilesMm: Array.from({ length: state.stations }, (_, index) => {
         const progress = (index + 1) / state.stations;
-        const rollRadius = clamp(state.rollDiameter * WORLD_SCALE / 2, 0.12, 0.85);
+        const rollRadius = clamp(ROLL_DIAMETER_MM * WORLD_SCALE / 2, 0.12, 0.85);
         const halfWidth = rollFaceHalfWidth();
         const toMillimeters = (contour) => contour.map(({ axial, radius }) => ({
           axialMm: round(axial / WORLD_SCALE, 2),
@@ -1895,7 +1875,6 @@ function exportProject() {
         };
       }),
     },
-    cadModel: activeCadFile,
     note: "Геометрический предпросмотр. Не является инженерным расчётом деформации.",
   };
   const blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
@@ -1930,7 +1909,6 @@ function resetProject() {
   dom.playButton.querySelector(".play-glyph").textContent = "▶";
   dom.speedValue.textContent = "1,0";
   state = createInitialState();
-  removeCadModel();
   updateAllUI();
   rebuildModel();
   fitCamera();

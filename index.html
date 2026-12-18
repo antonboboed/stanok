@@ -48,17 +48,8 @@
               <button class="more-button" aria-label="Меню проекта">···</button>
             </div>
 
-            <div class="mode-switch" role="tablist" aria-label="Направление проектирования">
-              <button class="mode-tab" id="modeRolls" role="tab" aria-selected="false" data-mode="rolls">
-                <span class="mode-icon">01</span>
-                <span>Вальцы <b>→</b> профиль</span>
-              </button>
-              <button class="mode-tab is-active" id="modeProfile" role="tab" aria-selected="true" data-mode="profile">
-                <span class="mode-icon">02</span>
-                <span>Профиль <b>→</b> вальцы</span>
-              </button>
-            </div>
-            <p class="mode-description" id="modeDescription">Выберите целевой профиль: для каждой клети строится своя пара верхнего и нижнего вальцов.</p>
+            <div class="workflow-direction"><span class="workflow-step">01</span><b>ПРОФИЛЬ <i>→</i> ВАЛЬЦЫ</b></div>
+            <p class="mode-description" id="modeDescription">Изменяйте поперечное сечение; пары вальцов для каждой клети рассчитываются автоматически по форме полосы.</p>
 
             <section class="control-section">
               <div class="section-title">
@@ -127,73 +118,45 @@
                   <option value="r">R-профиль · штакетник</option>
                   <option value="c">C-профиль · лоток</option>
                   <option value="z">Z-профиль · асимметричный</option>
+                  <option value="custom">Свой профиль · редактор сечения</option>
                 </select>
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
               </div>
-              <div class="field-grid two-columns profile-width-row">
-                <label class="number-field">
-                  <span>Ширина профиля</span>
-                  <span class="number-input-wrap"><input id="profileWidth" type="number" min="40" max="200" step="1" value="110" /><em>мм</em></span>
-                </label>
-                <label class="number-field">
-                  <span>Радиус гиба</span>
-                  <span class="number-input-wrap"><input id="bendRadius" type="number" min="0.5" max="6" step="0.1" value="1.5" /><em>мм</em></span>
-                </label>
+              <div id="presetProfileControls">
+                <div class="field-grid two-columns profile-width-row">
+                  <label class="number-field">
+                    <span>Ширина профиля</span>
+                    <span class="number-input-wrap"><input id="profileWidth" type="number" min="40" max="200" step="1" value="110" /><em>мм</em></span>
+                  </label>
+                  <label class="number-field">
+                    <span>Радиус гиба</span>
+                    <span class="number-input-wrap"><input id="bendRadius" type="number" min="0.5" max="6" step="0.1" value="1.5" /><em>мм</em></span>
+                  </label>
+                </div>
+                <div class="slider-control">
+                  <div class="slider-label"><label id="webWidthLabel" for="webWidth">Полка профиля</label><span><b id="webWidthValue">54</b> <small>мм</small></span></div>
+                  <input id="webWidth" type="range" min="6" max="160" value="54" step="1" />
+                </div>
+                <div class="slider-control">
+                  <div class="slider-label"><label id="wallHeightLabel" for="wallHeight">Высота стенки</label><span><b id="wallHeightValue">15</b> <small>мм</small></span></div>
+                  <input id="wallHeight" type="range" min="6" max="45" value="15" step="1" />
+                </div>
+                <div class="slider-control">
+                  <div class="slider-label"><label id="lipWidthLabel" for="lipWidth">Длина загнутой кромки</label><span><b id="lipWidthValue">5</b> <small>мм</small></span></div>
+                  <input id="lipWidth" type="range" min="3" max="12" value="5" step="1" />
+                </div>
+                <div class="slider-control">
+                  <div class="slider-label"><label id="bendAngleLabel" for="bendAngle">Угол загиба</label><span><b id="bendAngleValue">55</b><small>°</small></span></div>
+                  <input id="bendAngle" type="range" min="15" max="90" value="55" step="1" />
+                </div>
               </div>
-              <div class="slider-control">
-                <div class="slider-label"><label id="webWidthLabel" for="webWidth">Полка профиля</label><span><b id="webWidthValue">54</b> <small>мм</small></span></div>
-                <input id="webWidth" type="range" min="6" max="160" value="54" step="1" />
+              <div class="custom-profile-panel is-hidden" id="customProfilePanel">
+                <div class="contour-editor-head"><span>ПОПЕРЕЧНОЕ СЕЧЕНИЕ · ММ</span><button id="resetCustomProfileButton" type="button">СБРОСИТЬ</button></div>
+                <svg id="customProfileEditor" viewBox="0 0 280 170" role="img" aria-label="Редактор поперечного сечения пользовательского профиля" tabindex="0"></svg>
+                <p class="custom-profile-help">Это копия выбранного шаблона. Перетащите узел — изменятся штакетник и вальцы в 3D. Двойной клик по линии добавляет точку, по узлу — удаляет.</p>
+                <div class="custom-profile-summary" id="customProfileSummary">—</div>
               </div>
-              <div class="slider-control">
-                <div class="slider-label"><label id="wallHeightLabel" for="wallHeight">Высота стенки</label><span><b id="wallHeightValue">15</b> <small>мм</small></span></div>
-                <input id="wallHeight" type="range" min="6" max="45" value="15" step="1" />
-              </div>
-              <div class="slider-control">
-                <div class="slider-label"><label id="lipWidthLabel" for="lipWidth">Длина завальцовки</label><span><b id="lipWidthValue">5</b> <small>мм</small></span></div>
-                <input id="lipWidth" type="range" min="3" max="12" value="5" step="1" />
-              </div>
-              <div class="slider-control">
-                <div class="slider-label"><label id="bendAngleLabel" for="bendAngle">Угол загиба</label><span><b id="bendAngleValue">55</b><small>°</small></span></div>
-                <input id="bendAngle" type="range" min="15" max="90" value="55" step="1" />
-              </div>
-              <div class="field-grid two-columns lower-fields">
-                <label class="number-field">
-                  <span>Диаметр рабочего вальца</span>
-                  <span class="number-input-wrap"><input id="rollDiameter" type="number" min="30" max="180" step="1" value="55" /><em>мм</em></span>
-                </label>
-                <div class="profile-hem-note"><span>↶</span><span>Кромки<br /><b>внутрь профиля</b></span></div>
-              </div>
-              <div class="slider-control gap-control">
-                <div class="slider-label"><label for="rollGap">Межвалковый зазор</label><span><b id="rollGapValue">0,65</b> <small>мм</small></span></div>
-                <input id="rollGap" type="range" min="0.4" max="1.2" value="0.65" step="0.05" />
-              </div>
-              <div class="developed-width"><span>Развёртка профиля ≈</span><b><span id="developedWidthValue">120</span> мм</b></div>
-            </section>
-
-            <section class="control-section cad-section">
-              <div class="section-title">
-                <span class="section-index">D</span>
-                <h2>Геометрия вальца</h2>
-                <span class="section-rule"></span>
-              </div>
-              <div class="source-switch" role="tablist" aria-label="Источник геометрии">
-                <button class="source-tab is-active" data-source="parametric" role="tab" aria-selected="true">Параметрическая</button>
-                <button class="source-tab" data-source="cad" role="tab" aria-selected="false">CAD-файл</button>
-              </div>
-              <div class="source-panel" id="parametricPanel">
-                <div class="contour-editor-head"><span>БАЗОВЫЙ ОСЕВОЙ КОНТУР</span><button id="resetContourButton" type="button">СБРОСИТЬ</button></div>
-                <svg id="rollContourEditor" viewBox="0 0 240 84" role="img" aria-label="Редактор базового осевого контура вальца" tabindex="0"></svg>
-                <div class="contour-axis-labels"><span>ТОРЕЦ</span><span>ОСЬ ВАЛЬЦА →</span><span>ТОРЕЦ</span></div>
-                <p class="source-caption">Узлы задают поправку к номинальному радиусу. Контуры валков подстраиваются к реальному положению кромок полосы; форма выбранной пары показана справа.</p>
-              </div>
-              <div class="source-panel is-hidden" id="cadPanel">
-                <button class="upload-zone" id="uploadButton" type="button">
-                  <span class="upload-icon"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V4m0 0L6.8 7.2M10 4l3.2 3.2M4.2 12.6v3h11.6v-3"/></svg></span>
-                  <span><b>Загрузить модель</b><small>STEP, STP, IGES, IGS · до 150 МБ</small></span>
-                </button>
-                <input id="cadInput" type="file" accept=".step,.stp,.iges,.igs" hidden />
-                <div class="cad-file-status" id="cadFileStatus">Модель можно будет осмотреть в 3D-сцене. Импорт не запускает расчёт деформации.</div>
-              </div>
+              <div class="developed-width" title="Приблизительная ширина плоской заготовки по длине поперечного контура; без припусков на гибку."><span>Оценка ширины заготовки ≈</span><b><span id="developedWidthValue">120</span> мм</b></div>
             </section>
             <div class="sidebar-footer"><span class="footer-pulse"></span>РАБОТА В БРАУЗЕРЕ <span>·</span> V0.1</div>
           </div>
@@ -216,7 +179,6 @@
               <div class="scene-loading" id="sceneLoading"><span class="loading-spinner"></span><span>Собираем линию…</span></div>
               <div class="scene-tag scene-tag-left"><span class="tag-symbol">RF</span><span><b id="sceneStageLabel">КЛЕТЬ 04 / 07</b><small id="sceneStageRole">КРОМКИ ВНУТРЬ → ЗАТЕМ ПРОФИЛЬ</small></span></div>
               <div class="scene-tag scene-tag-right"><span class="scene-axis"><i>X</i><i>Y</i><i>Z</i></span><span class="scene-view-name">АКСОНОМЕТРИЯ</span></div>
-              <div class="scene-cad-tag is-hidden" id="cadSceneTag"><span class="cad-tag-dot"></span><span id="cadSceneLabel">CAD МОДЕЛЬ</span><button id="removeCadButton" title="Убрать CAD-модель" aria-label="Убрать CAD-модель">×</button></div>
               <div class="scene-hint"><span>DRAG</span> вращение <span class="hint-separator">·</span> <span>SCROLL</span> масштаб</div>
               <div class="scene-error is-hidden" id="sceneError">Не удалось создать 3D-сцену. Проверьте поддержку WebGL в браузере.</div>
             </div>
@@ -264,19 +226,13 @@
             </div>
             <div class="metrics-grid">
               <div class="metric-card"><span id="metricAngleLabel">УГОЛ ПРОФИЛЯ</span><strong><b id="metricAngle">41</b><small>°</small></strong><em id="metricAngleDelta">+10° к прошлой клети</em></div>
-              <div class="metric-card"><span>РАДИУС ГИБА</span><strong><b id="metricRadius">1,5</b><small>мм</small></strong><em>внутренний · задано</em></div>
+              <div class="metric-card"><span id="metricRadiusLabel">РАДИУС ГИБА</span><strong><b id="metricRadius">1,5</b><small>мм</small></strong><em id="metricRadiusNote">внутренний · задано</em></div>
               <div class="metric-card"><span>РАЗВЁРТКА</span><strong><b id="metricDeveloped">120</b><small>мм</small></strong><em>оценка по сегментам</em></div>
               <div class="metric-card"><span>ВЫСОТА ПРОФИЛЯ</span><strong><b id="metricHeight">11</b><small>мм</small></strong><em>геометрическая оценка</em></div>
             </div>
             <div class="station-list-card">
               <div class="station-list-heading"><div><span class="card-kicker">КАРТА ФОРМОВАНИЯ</span><span class="station-list-count" id="stationListCount">7 клетей</span></div><button class="list-toggle" id="stationListToggle" aria-label="Свернуть карту клетей">−</button></div>
               <div class="station-list" id="stationList"></div>
-            </div>
-            <div class="cad-details-card is-hidden" id="cadDetailsCard">
-              <div class="cad-details-top"><span class="card-kicker">ИМПОРТИРОВАННЫЙ CAD</span><button id="cadDetailsRemove" title="Убрать CAD-модель">×</button></div>
-              <b id="cadDetailsName">—</b>
-              <div class="cad-dimensions"><span>X <b id="cadDimX">—</b></span><span>Y <b id="cadDimY">—</b></span><span>Z <b id="cadDimZ">—</b></span></div>
-              <p>Модель показана для визуального осмотра. Автоматический расчёт контакта и формования будет отдельным этапом.</p>
             </div>
             <div class="inspector-footer"><span class="footer-number">01</span><span>СОСТОЯНИЕ ПРОФИЛЯ<br /><b>ПОСЛЕ КЛЕТИ <span id="footerStage">04</span></b></span><span class="footer-line"></span></div>
           </div>
@@ -289,7 +245,7 @@
       <span class="eyebrow">О МОДЕЛИ</span>
       <h2>Сначала — наглядная геометрия.<br />Затем — инженерный расчёт.</h2>
       <p>Сейчас эмулятор показывает упрощённую последовательность изменения поперечного сечения. Он не рассчитывает пластическое течение металла, контактные силы, утонение листа и пружинение.</p>
-      <p>CAD-файл можно загрузить и осмотреть в 3D. Связь импортированной геометрии с расчётом клетей будет следующим этапом разработки.</p>
+      <p>Рабочая поверхность верхних и нижних вальцов строится автоматически по сечению полосы на каждом проходе. Это геометрическая оценка без расчёта контакта и усилий.</p>
       <div class="dialog-note"><span>01</span><span>Следующий этап: проверка геометрии инструмента, зазоров и траектории полосы на ваших реальных вальцах.</span></div>
     </dialog>
     <script type="module" src="/src/main.js"></script>
